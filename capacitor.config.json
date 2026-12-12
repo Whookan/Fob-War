@@ -1,0 +1,8 @@
+{
+  "appId": "com.fobwar.game",
+  "appName": "Fob War",
+  "webDir": "www",
+  "android": {
+    "backgroundColor": "#1b2735"
+  }
+}
