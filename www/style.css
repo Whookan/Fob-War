@@ -64,9 +64,8 @@ button.secondary { background: #cfd8e3; box-shadow: 0 4px 0 #6b7b8f; }
 
 #pauseBtn {
   position: fixed;
-  top: max(8px, env(safe-area-inset-top));
-  left: 50%;
-  transform: translateX(-50%);
+  bottom: max(8px, env(safe-area-inset-bottom));
+  left: max(8px, env(safe-area-inset-left));
   z-index: 5;
   padding: 4px 14px;
   font-size: 20px;

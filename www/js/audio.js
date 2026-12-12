@@ -1,8 +1,8 @@
 // Sons do jogo.
 // Se existir um arquivo em www/sounds/<nome>.mp3 (ex.: gerado no ElevenLabs),
 // ele é usado. Caso contrário, o som é sintetizado com Web Audio.
-const NAMES = ['fire', 'explosion', 'hit', 'win', 'turn', 'plane', 'bombfall'];
-const VOLUME = { fire: 0.8, explosion: 0.9, hit: 0.6, win: 0.8, turn: 0.5, plane: 0.45, bombfall: 0.6 };
+const NAMES = ['fire', 'explosion', 'hit', 'win', 'turn', 'plane', 'bombfall', 'thunder'];
+const VOLUME = { fire: 0.8, explosion: 0.9, hit: 0.6, win: 0.8, turn: 0.5, plane: 0.45, bombfall: 0.6, thunder: 0.8 };
 
 function load(key, fallback) {
   try { const v = localStorage.getItem(key); return v === null ? fallback : v === '1'; } catch { return fallback; }
@@ -165,6 +165,11 @@ export const Sound = {
   _hit(t) {
     this._tone(t, 'square', 320, 140, 0.35, 0.25);
     this._tone(t + 0.02, 'triangle', 620, 300, 0.4, 0.25);
+  },
+
+  _thunder(t) {
+    this._noiseBurst(t + 0.15, 2.2, 600, 40, 0.7);
+    this._tone(t + 0.15, 'sine', 50, 25, 1.5, 0.5);
   },
 
   _bombfall(t) {

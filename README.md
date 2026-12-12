@@ -11,6 +11,20 @@ da montanha, das ilhas flutuantes e das barreiras de aço.
 - **Atirar:** solte o dedo.
 - **Vento:** a seta no topo mostra a direção e a força do vento, que muda a cada turno.
 - **Terreno:** a terra é destruída pelas explosões. O aço (cinza listrado) é indestrutível.
+
+O campo é bem mais largo que a tela: a câmera acompanha o tiro (e o avião) e volta para a base
+de quem vai atirar. O minimapa no topo mostra o campo inteiro.
+
+## Clima
+
+O clima pode mudar durante a partida (a cada 3 turnos há chance de troca, anunciada na tela):
+
+| Clima      | Efeito                                                                     |
+| ---------- | -------------------------------------------------------------------------- |
+| Limpo      | Vento constante                                                            |
+| Rajadas    | O vento oscila enquanto o tiro voa; a CPU erra um pouco mais               |
+| Tempestade | Vento 60% mais forte, chuva e trovões                                      |
+| Neblina    | Esconde a base inimiga e o minimapa; a CPU erra bem mais                   |
 - **Modos:** 1 jogador contra a CPU (Fácil, Normal, Difícil) ou 2 jogadores no mesmo celular.
 
 ## Campanha
