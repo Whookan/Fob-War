@@ -63,18 +63,20 @@ Cada push e cada pull request também geram um APK de debug no GitHub Actions
 
 ## Sons (ElevenLabs)
 
-Os sons atuais são sintetizados no próprio jogo. Para trocar por sons próprios
-(por exemplo, gerados no ElevenLabs), coloque arquivos MP3 em `www/sounds/` com estes nomes:
+Os efeitos e a trilha foram gerados no ElevenLabs (efeitos com Sound Effects v3, trilha com Music v2.5)
+e ficam em `www/sounds/`. No menu dá para ligar e desligar a música e os efeitos separadamente.
 
 | Arquivo          | Quando toca               |
 | ---------------- | ------------------------- |
 | `fire.mp3`       | disparo do canhão         |
 | `explosion.mp3`  | explosão do projétil      |
-| `hit.mp3`        | base atingida             |
+| `hit.mp3`        | base atingida / quique    |
 | `turn.mp3`       | início de cada turno      |
 | `win.mp3`        | fim de partida            |
+| `music.mp3`      | trilha de fundo, em loop  |
 
-Se o arquivo existir, ele é usado no lugar do som sintetizado.
+Para trocar um som, basta substituir o arquivo com o mesmo nome. Se algum faltar,
+o jogo usa um som sintetizado no lugar.
 
 ## Estrutura
 

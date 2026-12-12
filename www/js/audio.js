@@ -2,15 +2,26 @@
 // Se existir um arquivo em www/sounds/<nome>.mp3 (ex.: gerado no ElevenLabs),
 // ele é usado. Caso contrário, o som é sintetizado com Web Audio.
 const NAMES = ['fire', 'explosion', 'hit', 'win', 'turn'];
+const VOLUME = { fire: 0.8, explosion: 0.9, hit: 0.6, win: 0.8, turn: 0.5 };
+
+function load(key, fallback) {
+  try { const v = localStorage.getItem(key); return v === null ? fallback : v === '1'; } catch { return fallback; }
+}
+function save(key, v) {
+  try { localStorage.setItem(key, v ? '1' : '0'); } catch { /* sem armazenamento */ }
+}
 
 export const Sound = {
   ctx: null,
   master: null,
   noise: null,
   buffers: {},
-  muted: false,
+  muted: !load('fobwar.sfx', true),
+  musicOn: load('fobwar.music', true),
+  music: null,
 
   init() {
+    this.startMusic();
     if (this.ctx) {
       if (this.ctx.state === 'suspended') this.ctx.resume();
       return;
@@ -42,12 +53,37 @@ export const Sound = {
     if (buf) {
       const src = this.ctx.createBufferSource();
       src.buffer = buf;
-      src.connect(this.master);
+      const g = this.ctx.createGain();
+      g.gain.value = VOLUME[name] ?? 0.8;
+      src.connect(g).connect(this.master);
       src.start();
       return;
     }
     const fn = this[`_${name}`];
     if (fn) fn.call(this, this.ctx.currentTime);
+  },
+
+  // Trilha de fundo (www/sounds/music.mp3), em loop
+  startMusic() {
+    if (!this.musicOn) return;
+    if (!this.music) {
+      this.music = new Audio('sounds/music.mp3');
+      this.music.loop = true;
+      this.music.volume = 0.35;
+    }
+    if (this.music.paused) this.music.play().catch(() => {});
+  },
+
+  setMusic(on) {
+    this.musicOn = on;
+    save('fobwar.music', on);
+    if (on) this.startMusic();
+    else if (this.music) this.music.pause();
+  },
+
+  setSfx(on) {
+    this.muted = !on;
+    save('fobwar.sfx', on);
   },
 
   _noiseBurst(t, dur, freqFrom, freqTo, vol) {
