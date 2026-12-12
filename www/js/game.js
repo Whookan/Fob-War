@@ -1237,18 +1237,72 @@ canvas.addEventListener('pointercancel', (e) => {
   if (state.drag && state.drag.id === e.pointerId) state.drag = null;
 });
 
-// teclado (útil no computador): 1-9 escolhem a arma
-window.addEventListener('keydown', (e) => {
+// Teclado (computador):
+//   ↑ ↓ ou W S  ângulo      ← → ou A D  força      Shift: ajuste fino
+//   Espaço/Enter atira (chama o avião, solta a bomba, ativa o escudo)
+//   1-9 escolhem a arma, Q/E trocam, Esc volta ao menu
+const keys = new Set();
+function cycleWeapon(b, step) {
+  for (let i = 1; i <= WEAPONS.length; i++) {
+    const n = (b.weapon + step * i + WEAPONS.length * 2) % WEAPONS.length;
+    if (b.ammo[n] > 0) { b.weapon = n; Sound.play('turn'); return; }
+  }
+}
+function keyFire() {
+  const pl = state.plane;
+  if (pl && !pl.dropped && pl.dropX === null && isHuman(state.bases[pl.owner])) return dropBomb();
   const b = currentHuman();
+  if (b) fire();
+}
+window.addEventListener('keydown', (e) => {
+  Sound.init();
+  const k = e.key.toLowerCase();
+  if (k === 'escape') {
+    if (!pauseBtn.classList.contains('hidden')) pauseBtn.click();
+    return;
+  }
+  if (k === ' ' || k === 'enter') {
+    if (state.phase === 'menu' || state.phase === 'over') return; // deixa os botões do menu funcionarem
+    e.preventDefault();
+    if (!e.repeat) keyFire();
+    return;
+  }
+  const b = currentHuman();
+  if (!b) return;
   const n = parseInt(e.key, 10);
-  if (b && n >= 1 && n <= WEAPONS.length && b.ammo[n - 1] > 0) b.weapon = n - 1;
+  if (n >= 1 && n <= WEAPONS.length && b.ammo[n - 1] > 0) { b.weapon = n - 1; Sound.play('turn'); }
+  if (k === 'q') cycleWeapon(b, -1);
+  if (k === 'e') cycleWeapon(b, 1);
+  if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'w', 'a', 's', 'd'].includes(k)) {
+    e.preventDefault();
+    keys.add(k);
+  }
+  if (e.shiftKey) keys.add('shift');
 });
+window.addEventListener('keyup', (e) => {
+  keys.delete(e.key.toLowerCase());
+  if (e.key === 'Shift') keys.delete('shift');
+});
+window.addEventListener('blur', () => keys.clear());
+
+function updateKeys(dt) {
+  const b = currentHuman();
+  if (!b || !keys.size) return;
+  const fine = keys.has('shift') ? 0.25 : 1;
+  const up = keys.has('arrowup') || keys.has('w'), down = keys.has('arrowdown') || keys.has('s');
+  const right = keys.has('arrowright') || keys.has('d'), left = keys.has('arrowleft') || keys.has('a');
+  if (up) b.angle = clamp(b.angle + 40 * fine * dt, 0, 90);
+  if (down) b.angle = clamp(b.angle - 40 * fine * dt, 0, 90);
+  if (right) b.power = clamp(b.power + 0.45 * fine * dt, 0.05, 1);
+  if (left) b.power = clamp(b.power - 0.45 * fine * dt, 0.05, 1);
+}
 
 // ---------------------------------------------------------------------------
 // Atualização
 // ---------------------------------------------------------------------------
 function update(dt) {
   state.time += dt;
+  updateKeys(dt);
   updateCamera(dt);
   updateWeather(dt);
   if (state.banner.t > 0) state.banner.t -= dt;
