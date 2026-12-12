@@ -535,7 +535,28 @@ function paintTerrain(T) {
       d[p] = r; d[p + 1] = g; d[p + 2] = b; d[p + 3] = 255;
     }
   }
+  shadeTerrain(d, 0, 0, W - 1, H - 1);
   tctx.putImageData(terrainImg, 0, 0);
+}
+
+// Luz vinda do alto à esquerda: realça as bordas viradas para o sol e
+// escurece as que ficam de costas, dando volume ao terreno.
+function shadeTerrain(d, x0, y0, x1, y1) {
+  for (let y = Math.max(3, y0); y <= Math.min(H - 4, y1); y++) {
+    for (let x = Math.max(3, x0); x <= Math.min(W - 4, x1); x++) {
+      const i = y * W + x;
+      if (!mask[i]) continue;
+      const p = i * 4;
+      let k = 1;
+      if (!mask[i - 3 * W - 3]) k = 1.14;
+      else if (!mask[i - 2 * W - 2]) k = 1.08;
+      if (!mask[i + 3 * W + 3] || !mask[i + 3 * W]) k *= 0.72;
+      else if (!mask[i + 5 * W]) k *= 0.85;
+      if (k !== 1) {
+        d[p] = Math.min(255, d[p] * k); d[p + 1] = Math.min(255, d[p + 1] * k); d[p + 2] = Math.min(255, d[p + 2] * k);
+      }
+    }
+  }
 }
 
 function carve(cx, cy, r) {
@@ -1017,6 +1038,11 @@ function explode(x, y, radius, dmgScale) {
 
   const k = radius / 46;
   state.particles.push({ x, y, vx: 0, vy: 0, life: 0.35, max: 0.35, r: radius * 1.5, kind: 'flash' });
+  state.particles.push({ x, y, vx: 0, vy: 0, life: 0.45, max: 0.45, r: radius * 2.2, kind: 'ring' });
+  for (let i = 0; i < 14 * k; i++) {
+    const a = rand(0, Math.PI * 2), sp = rand(250, 600) * Math.sqrt(k);
+    state.particles.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 80, life: rand(0.25, 0.6), max: 0.6, r: 2, kind: 'spark' });
+  }
   for (let i = 0; i < 26 * k; i++) {
     const a = rand(0, Math.PI * 2), sp = rand(80, 420) * Math.sqrt(k);
     state.particles.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 120, life: rand(0.6, 1.4), max: 1.4, r: rand(2, 5), kind: 'debris' });
@@ -1301,7 +1327,7 @@ function update(dt) {
     p.life -= dt;
     p.x += p.vx * dt;
     p.y += p.vy * dt;
-    if (p.kind === 'debris' || p.kind === 'water') p.vy += GRAVITY * dt;
+    if (p.kind === 'debris' || p.kind === 'water' || p.kind === 'spark') p.vy += GRAVITY * dt;
     if (p.kind === 'smoke') { p.vx *= 0.98; p.r += dt * 10; }
     if (p.kind === 'fire') { p.vx *= 0.9; p.vy *= 0.9; }
   }
@@ -1345,9 +1371,20 @@ function drawSky() {
 }
 
 function drawSun() {
+  const sx = VW * 0.78, sy = 230;
+  const g = ctx.createRadialGradient(sx, sy, 40, sx, sy, 260);
+  g.addColorStop(0, 'rgba(255, 245, 210, 0.55)');
+  g.addColorStop(0.35, 'rgba(255, 235, 190, 0.16)');
+  g.addColorStop(1, 'rgba(255, 235, 190, 0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(sx - 260, sy - 260, 520, 520);
   ctx.fillStyle = T().sun;
   ctx.beginPath();
-  ctx.arc(VW * 0.78, 230, 60, 0, Math.PI * 2);
+  ctx.arc(sx, sy, 60, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = 'rgba(255,255,255,0.35)';
+  ctx.beginPath();
+  ctx.arc(sx - 14, sy - 14, 34, 0, Math.PI * 2);
   ctx.fill();
 }
 
@@ -1363,6 +1400,12 @@ function drawBackground() {
     ctx.lineTo(W + 400, H);
     ctx.closePath();
     ctx.fill();
+    // névoa atmosférica: cada camada mais distante fica mais clara embaixo
+    const haze = ctx.createLinearGradient(0, 380, 0, H);
+    haze.addColorStop(0, 'rgba(255,255,255,0)');
+    haze.addColorStop(1, `rgba(255,255,255,${0.14 - i * 0.04})`);
+    ctx.fillStyle = haze;
+    ctx.fill();
   });
 
   for (const s of skyline) {
@@ -1377,14 +1420,18 @@ function drawBackground() {
   }
   ctx.restore();
 
-  ctx.fillStyle = 'rgba(255,255,255,0.75)';
-  for (const c of state.clouds) {
-    ctx.beginPath();
-    for (const [ox, oy, rx, ry] of [[0, 0, 60, 18], [30, -12, 36, 18], [-28, -6, 30, 14]]) {
-      ctx.moveTo(c.x + (ox + rx) * c.s, c.y + oy * c.s);
-      ctx.ellipse(c.x + ox * c.s, c.y + oy * c.s, rx * c.s, ry * c.s, 0, 0, Math.PI * 2);
+  const dark = state.weather === 'tempestade';
+  const puffs = [[0, 0, 60, 18], [30, -12, 36, 18], [-28, -6, 30, 14], [8, -20, 28, 16]];
+  for (const [fill, dy] of [[dark ? 'rgba(90,95,110,0.8)' : 'rgba(190,200,220,0.7)', 6], [dark ? 'rgba(150,155,170,0.85)' : 'rgba(255,255,255,0.85)', 0]]) {
+    ctx.fillStyle = fill;
+    for (const c of state.clouds) {
+      ctx.beginPath();
+      for (const [ox, oy, rx, ry] of puffs) {
+        ctx.moveTo(c.x + (ox + rx) * c.s, c.y + (oy + dy) * c.s);
+        ctx.ellipse(c.x + ox * c.s, c.y + (oy + dy) * c.s, rx * c.s, ry * c.s, 0, 0, Math.PI * 2);
+      }
+      ctx.fill();
     }
-    ctx.fill();
   }
 }
 
@@ -1397,8 +1444,12 @@ function drawDecor() {
     ctx.scale(s, s);
     if (d.kind === 'tree') {
       ctx.fillStyle = '#5b3b22'; ctx.fillRect(-4, -26, 8, 28);
-      ctx.fillStyle = '#3f8a3a';
-      ctx.beginPath(); ctx.arc(0, -36, 20, 0, Math.PI * 2); ctx.arc(-12, -28, 13, 0, Math.PI * 2); ctx.arc(12, -28, 13, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#2f6e2c';
+      ctx.beginPath(); ctx.arc(0, -34, 20, 0, Math.PI * 2); ctx.arc(-12, -26, 13, 0, Math.PI * 2); ctx.arc(12, -26, 13, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#4a9a42';
+      ctx.beginPath(); ctx.arc(-3, -38, 16, 0, Math.PI * 2); ctx.arc(-13, -30, 9, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = 'rgba(190, 240, 150, 0.35)';
+      ctx.beginPath(); ctx.arc(-8, -44, 7, 0, Math.PI * 2); ctx.fill();
     } else if (d.kind === 'cactus') {
       ctx.fillStyle = '#4c8a46';
       ctx.fillRect(-6, -46, 12, 48);
@@ -1509,43 +1560,119 @@ function drawFlakes() {
   }
 }
 
+// Clareia (k > 1) ou escurece (k < 1) uma cor #rrggbb
+function shade(hex, k) {
+  const n = parseInt(hex.slice(1), 16);
+  const f = (v) => Math.max(0, Math.min(255, Math.round(v * k)));
+  return `rgb(${f(n >> 16)}, ${f((n >> 8) & 255)}, ${f(n & 255)})`;
+}
+
 function drawBase(b) {
   const p = pivot(b);
   const top = b.groundY - b.h;
   const active = state.turn === b.side && (state.phase === 'aiming' || state.phase === 'flying');
 
-  // cano
+  const fl = b.flash > 0;
+  // sombra no chão
+  ctx.fillStyle = 'rgba(0,0,0,0.28)';
+  ctx.beginPath();
+  ctx.ellipse(b.x, b.groundY + 2, b.w * 0.62, 9, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // cano (atrás do domo)
   const a = (b.angle * Math.PI) / 180;
   ctx.save();
   ctx.translate(p.x, p.y);
   ctx.rotate(b.dir > 0 ? -a : a + Math.PI);
-  ctx.fillStyle = '#2d3138';
-  ctx.fillRect(0, -7, BARREL, 14);
-  ctx.fillStyle = '#4a505a';
-  ctx.fillRect(0, -7, BARREL, 5);
-  ctx.fillStyle = '#1d2025';
-  ctx.fillRect(BARREL - 8, -9, 10, 18);
+  const bg = ctx.createLinearGradient(0, -8, 0, 8);
+  bg.addColorStop(0, '#7b828e');
+  bg.addColorStop(0.35, '#4a505a');
+  bg.addColorStop(1, '#1e2126');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, -6, BARREL, 12);
+  ctx.fillStyle = '#2a2e35';
+  ctx.fillRect(BARREL * 0.45, -7.5, 6, 15); // anel de reforço
+  ctx.fillStyle = '#16181c';
+  ctx.fillRect(BARREL - 10, -9, 12, 18); // freio de boca
+  ctx.fillStyle = 'rgba(255,255,255,0.25)';
+  ctx.fillRect(BARREL - 10, -9, 12, 3);
   ctx.restore();
 
-  // domo
-  ctx.fillStyle = b.flash > 0 ? '#fff' : b.dark;
+  // torre (domo)
+  const dg = ctx.createRadialGradient(p.x - 8, p.y - 8, 3, p.x, p.y + 4, 28);
+  dg.addColorStop(0, fl ? '#fff' : shade(b.color, 1.35));
+  dg.addColorStop(1, fl ? '#fff' : b.dark);
+  ctx.fillStyle = dg;
   ctx.beginPath();
-  ctx.arc(p.x, p.y + 4, 24, Math.PI, 0);
+  ctx.arc(p.x, p.y + 4, 25, Math.PI, 0);
   ctx.fill();
+  ctx.strokeStyle = 'rgba(0,0,0,0.45)';
+  ctx.lineWidth = 2;
+  ctx.stroke();
 
   // bunker
-  ctx.fillStyle = b.flash > 0 ? '#ffffff' : b.color;
-  ctx.beginPath();
-  ctx.moveTo(b.x - b.w / 2, b.groundY);
-  ctx.lineTo(b.x - b.w / 2 + 14, top);
-  ctx.lineTo(b.x + b.w / 2 - 14, top);
-  ctx.lineTo(b.x + b.w / 2, b.groundY);
-  ctx.closePath();
+  const pts = [[b.x - b.w / 2, b.groundY], [b.x - b.w / 2 + 14, top], [b.x + b.w / 2 - 14, top], [b.x + b.w / 2, b.groundY]];
+  const bunkerPath = () => { ctx.beginPath(); pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.closePath(); };
+  const g = ctx.createLinearGradient(0, top, 0, b.groundY);
+  g.addColorStop(0, fl ? '#fff' : shade(b.color, 1.25));
+  g.addColorStop(0.5, fl ? '#fff' : b.color);
+  g.addColorStop(1, fl ? '#fff' : b.dark);
+  ctx.fillStyle = g;
+  bunkerPath();
   ctx.fill();
-  ctx.fillStyle = 'rgba(0,0,0,0.25)';
-  ctx.fillRect(b.x - b.w / 2 + 6, b.groundY - 12, b.w - 12, 12);
-  ctx.fillStyle = 'rgba(0,0,0,0.45)';
-  for (let i = -1; i <= 1; i++) ctx.fillRect(b.x + i * 28 - 8, top + 12, 16, 7);
+  // placas de blindagem
+  ctx.save();
+  bunkerPath();
+  ctx.clip();
+  ctx.strokeStyle = 'rgba(0,0,0,0.22)';
+  ctx.lineWidth = 1.5;
+  for (let i = -2; i <= 2; i++) {
+    ctx.beginPath(); ctx.moveTo(b.x + i * 26, top); ctx.lineTo(b.x + i * 26, b.groundY); ctx.stroke();
+  }
+  ctx.fillStyle = 'rgba(255,255,255,0.22)';
+  ctx.fillRect(b.x - b.w / 2, top, b.w, 3);
+  ctx.fillStyle = 'rgba(0,0,0,0.3)';
+  ctx.fillRect(b.x - b.w / 2, b.groundY - 10, b.w, 10);
+  // rebites
+  ctx.fillStyle = 'rgba(255,255,255,0.35)';
+  for (let i = -2; i <= 2; i++) {
+    ctx.beginPath(); ctx.arc(b.x + i * 26 + 13, top + 7, 1.6, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.restore();
+  // seteiras
+  for (let i = -1; i <= 1; i++) {
+    ctx.fillStyle = 'rgba(0,0,0,0.6)';
+    roundRect(b.x + i * 28 - 9, top + 14, 18, 7, 3);
+    ctx.fill();
+  }
+  ctx.strokeStyle = 'rgba(0,0,0,0.5)';
+  ctx.lineWidth = 2;
+  bunkerPath();
+  ctx.stroke();
+
+  // sacos de areia nas laterais
+  for (const side of [-1, 1]) {
+    for (let r = 0; r < 2; r++) {
+      for (let c = 0; c < 3 - r; c++) {
+        const sx = b.x + side * (b.w / 2 + 8 + c * 15 + r * 7), sy = b.groundY - 6 - r * 10;
+        ctx.fillStyle = '#b89a62';
+        ctx.beginPath(); ctx.ellipse(sx, sy, 9, 6, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = 'rgba(70, 50, 20, 0.6)'; ctx.lineWidth = 1.2; ctx.stroke();
+      }
+    }
+  }
+
+  // antena com luz piscando
+  const ax = b.x - b.dir * (b.w / 2 - 30);
+  ctx.strokeStyle = '#333';
+  ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(ax, top); ctx.lineTo(ax, top - 26); ctx.stroke();
+  if (Math.sin(state.time * 4 + b.side * 2) > 0.2) {
+    ctx.fillStyle = b.side === 0 ? '#7fd1ff' : '#ff8a7a';
+    ctx.beginPath(); ctx.arc(ax, top - 27, 3, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = b.side === 0 ? 'rgba(127, 209, 255, 0.3)' : 'rgba(255, 138, 122, 0.3)';
+    ctx.beginPath(); ctx.arc(ax, top - 27, 8, 0, Math.PI * 2); ctx.fill();
+  }
 
   // bandeira
   const fx = b.x - b.dir * (b.w / 2 - 10);
@@ -1764,6 +1891,16 @@ function drawPlane() {
   if (!pl.dropped && pl.dropX === null && isHuman(owner)) state.hintText = 'Toque para soltar a bomba!';
 }
 
+function drawVignette() {
+  const top = -view.offY / view.scale, bottom = H + view.offY / view.scale;
+  const cy = (top + bottom) / 2, rr = Math.hypot(VW, bottom - top) / 2;
+  const g = ctx.createRadialGradient(VW / 2, cy, rr * 0.55, VW / 2, cy, rr);
+  g.addColorStop(0, 'rgba(0,0,0,0)');
+  g.addColorStop(1, 'rgba(0,0,0,0.32)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, top, VW, bottom - top);
+}
+
 function drawShield(b) {
   const cx = b.x, cy = b.groundY, r = 92;
   const k = b.shield / SHIELD_HP;
@@ -1869,6 +2006,11 @@ function drawShells() {
     }
     const id = s.weapon.id;
     const r = id === 'heavy' || id === 'bomb' ? 10 : id === 'bomblet' ? 5 : 7;
+    const glow = ctx.createRadialGradient(s.x, s.y, 0, s.x, s.y, r * 3.2);
+    glow.addColorStop(0, id === 'smoke' ? 'rgba(230,230,230,0.5)' : 'rgba(255, 210, 120, 0.55)');
+    glow.addColorStop(1, 'rgba(255, 210, 120, 0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath(); ctx.arc(s.x, s.y, r * 3.2, 0, Math.PI * 2); ctx.fill();
     if (homing) {
       ctx.save();
       ctx.translate(s.x, s.y);
@@ -1878,7 +2020,7 @@ function drawShells() {
       ctx.fillStyle = '#ff5a3c'; ctx.fillRect(-14, -7, 5, 14);
       ctx.restore();
     } else {
-      ctx.fillStyle = id === 'bouncer' ? '#2e7d32' : '#222';
+      ctx.fillStyle = id === 'bouncer' ? '#2e7d32' : id === 'smoke' ? '#9a9a9a' : '#222';
       ctx.beginPath();
       ctx.arc(s.x, s.y, r, 0, Math.PI * 2);
       ctx.fill();
@@ -1913,11 +2055,28 @@ function drawParticles() {
       ctx.fillStyle = `rgba(200, 235, 255, ${k})`;
       ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
     } else if (p.kind === 'fire') {
-      ctx.fillStyle = `rgba(255, ${120 + k * 120 | 0}, 40, ${k})`;
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.fillStyle = `rgba(255, ${120 + k * 120 | 0}, 40, ${k * 0.9})`;
       ctx.beginPath(); ctx.arc(p.x, p.y, p.r * k + 2, 0, Math.PI * 2); ctx.fill();
+      ctx.globalCompositeOperation = 'source-over';
     } else if (p.kind === 'flash') {
-      ctx.fillStyle = `rgba(255, 240, 200, ${k * 0.8})`;
-      ctx.beginPath(); ctx.arc(p.x, p.y, p.r * (1.2 - k * 0.4), 0, Math.PI * 2); ctx.fill();
+      ctx.globalCompositeOperation = 'lighter';
+      const rr = p.r * (1.2 - k * 0.4);
+      const fg = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, rr);
+      fg.addColorStop(0, `rgba(255, 250, 220, ${k})`);
+      fg.addColorStop(0.4, `rgba(255, 190, 90, ${k * 0.7})`);
+      fg.addColorStop(1, 'rgba(255, 120, 40, 0)');
+      ctx.fillStyle = fg;
+      ctx.beginPath(); ctx.arc(p.x, p.y, rr, 0, Math.PI * 2); ctx.fill();
+      ctx.globalCompositeOperation = 'source-over';
+    } else if (p.kind === 'ring') {
+      ctx.strokeStyle = `rgba(255, 245, 225, ${k * 0.55})`;
+      ctx.lineWidth = 2 + 6 * k;
+      ctx.beginPath(); ctx.arc(p.x, p.y, p.r * (1 - k * k), 0, Math.PI * 2); ctx.stroke();
+    } else if (p.kind === 'spark') {
+      ctx.strokeStyle = `rgba(255, ${200 + k * 55 | 0}, 120, ${k})`;
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.x - p.vx * 0.03, p.y - p.vy * 0.03); ctx.stroke();
     } else if (p.kind === 'text') {
       ctx.globalAlpha = k;
       ctx.fillStyle = p.color || '#ff503c';
@@ -1947,7 +2106,7 @@ function drawHud() {
   state.bases.forEach((b) => {
     const w = 300, h = 22;
     const x = b.side === 0 ? 24 : VW - 24 - w;
-    ctx.fillStyle = 'rgba(0,0,0,0.45)';
+    ctx.fillStyle = 'rgba(10,14,24,0.68)';
     roundRect(x - 6, topY - 6, w + 12, h + 34, 10);
     ctx.fill();
     ctx.fillStyle = '#fff';
@@ -1980,7 +2139,7 @@ function drawHud() {
 
   // vento
   const cx = VW / 2, cy = topY + 104;
-  ctx.fillStyle = 'rgba(0,0,0,0.45)';
+  ctx.fillStyle = 'rgba(10,14,24,0.68)';
   roundRect(cx - 110, cy - 18, 220, 46, 10);
   ctx.fill();
   ctx.fillStyle = '#fff';
@@ -2084,6 +2243,7 @@ function render() {
     drawFog();
     screenT();
     drawStorm();
+    drawVignette();
     if (state.phase !== 'menu') {
       drawDragLine();
       drawHud();
