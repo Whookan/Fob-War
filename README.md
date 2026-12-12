@@ -78,6 +78,35 @@ npm install
 npm start        # abre em http://localhost:8080
 ```
 
+## Versão para computador (Windows, Linux e Mac)
+
+A pasta `desktop/` empacota o mesmo jogo como app de computador (Electron).
+
+Baixar pronto: a cada push, o GitHub Actions ("Desktop") gera:
+- **Windows**: `FobWar-1.0.0-win-x64.exe` (portátil, roda sem instalar) e `FobWar-Setup-1.0.0.exe` (instalador);
+- **Linux**: `FobWar-1.0.0-linux-x86_64.AppImage` (dê permissão de execução e abra);
+- **Mac**: `.dmg`. Sem assinatura da Apple: na primeira vez, clique com o botão direito no app e escolha Abrir.
+
+Controles no computador:
+
+| Ação                        | Mouse                          | Teclado                 |
+| --------------------------- | ------------------------------ | ----------------------- |
+| Mirar e definir a força     | Clique e arraste para trás     | ↑ ↓ ângulo, ← → força (Shift = ajuste fino) |
+| Atirar                      | Solte o botão                  | Espaço ou Enter         |
+| Trocar a arma               | Clique na arma embaixo         | 1 a 9, ou Q / E         |
+| Bombardeiro / escudo        | Clique na tela                 | Espaço                  |
+| Menu                        | Botão ☰                        | Esc                     |
+| Tela cheia                  |                                | F11                     |
+
+Rodar e gerar localmente:
+
+```bash
+cd desktop
+npm install
+npm start            # abre o jogo numa janela
+npm run dist:win     # ou dist:linux / dist:mac; o resultado fica em desktop/dist
+```
+
 ## Gerar o app Android
 
 O app usa [Capacitor](https://capacitorjs.com/) para empacotar o jogo web como app Android.

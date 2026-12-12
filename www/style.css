@@ -113,3 +113,9 @@ button.small { padding: 8px 14px; font-size: 15px; }
 .level .lstars { color: #a5560f; letter-spacing: 2px; font-size: clamp(13px, 3vh, 17px); }
 .level.locked { background: #5b6472; color: #c9d1dc; box-shadow: 0 4px 0 #353b45; cursor: default; }
 .level.locked .lstars { color: #c9d1dc; opacity: 0.5; }
+
+/* Dica de teclado só aparece em aparelhos com mouse */
+.keys-help { display: none; }
+@media (hover: hover) and (pointer: fine) {
+  .keys-help { display: block; }
+}

@@ -1,0 +1,77 @@
+{
+  "name": "fob-war",
+  "productName": "Fob War",
+  "version": "1.0.0",
+  "description": "Fob War: jogo de artilharia por turnos",
+  "author": "Fob War",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "start": "node copy-web.js && electron .",
+    "dist": "node copy-web.js && electron-builder --publish never",
+    "dist:win": "node copy-web.js && electron-builder --win --publish never",
+    "dist:linux": "node copy-web.js && electron-builder --linux --publish never",
+    "dist:mac": "node copy-web.js && electron-builder --mac --publish never"
+  },
+  "build": {
+    "appId": "com.fobwar.game",
+    "productName": "Fob War",
+    "files": [
+      "main.js",
+      "www/**/*",
+      "build/icon.png"
+    ],
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "artifactName": "FobWar-${version}-${os}-${arch}.${ext}",
+    "win": {
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "FobWar-Setup-${version}.${ext}"
+    },
+    "linux": {
+      "target": [
+        "AppImage"
+      ],
+      "category": "Game",
+      "syncDesktopName": true
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "universal"
+          ]
+        }
+      ],
+      "category": "public.app-category.games",
+      "identity": null
+    },
+    "publish": null
+  },
+  "devDependencies": {
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0"
+  },
+  "repository": "github:Whookan/Fob-War",
+  "desktopName": "fob-war.desktop"
+}
