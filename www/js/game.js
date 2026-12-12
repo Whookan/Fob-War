@@ -9,19 +9,92 @@ const GRAVITY = 520;          // px/s²
 const MAX_SPEED = 1050;       // px/s com força 100%
 const WIND_ACC = 140;         // px/s² com vento máximo
 const DT = 1 / 240;           // passo da física
-const BLAST_R = 46;           // raio da cratera
 const MAX_HP = 100;
 const BARREL = 56;
 const DRAG_FULL = 260;        // px de arrasto (em coordenadas do mundo) = 100% de força
 
-const DIRT = 1;
-const STEEL = 2;
+// Materiais do terreno
+const DIRT = 1;      // terra/areia/neve: destrói fácil
+const STEEL = 2;     // aço: indestrutível
+const ROCK = 3;      // rocha/gelo: resistente
+const CONCRETE = 4;  // prédios: resistente
 
 const DIFFICULTIES = [
   { name: 'Fácil', powerErr: 0.07, angleErr: 4 },
   { name: 'Normal', powerErr: 0.035, angleErr: 2 },
   { name: 'Difícil', powerErr: 0.012, angleErr: 0.6 },
 ];
+
+// ---------------------------------------------------------------------------
+// Armas
+// ---------------------------------------------------------------------------
+const WEAPONS = [
+  { id: 'shell', name: 'Granada', ammo: Infinity, radius: 46, dmg: 1, desc: 'Tiro padrão' },
+  { id: 'heavy', name: 'Pesada', ammo: 1, radius: 76, dmg: 1.15, desc: 'Cratera enorme' },
+  { id: 'cluster', name: 'Fragmentação', ammo: 2, radius: 30, dmg: 0.32, desc: 'Divide em 5 no ar' },
+  { id: 'homing', name: 'Teleguiado', ammo: 1, radius: 40, dmg: 0.9, desc: 'Persegue o alvo' },
+  { id: 'bouncer', name: 'Quicante', ammo: 2, radius: 42, dmg: 1, desc: 'Quica 3 vezes' },
+];
+
+// ---------------------------------------------------------------------------
+// Mapas
+// ---------------------------------------------------------------------------
+const THEMES = {
+  pradaria: {
+    name: 'Pradaria',
+    sky: ['#2b4a78', '#e88f5c', '#f5c27a'],
+    hills: ['rgba(80, 70, 110, 0.55)', 'rgba(60, 55, 85, 0.7)'],
+    sun: 'rgba(255, 236, 180, 0.9)',
+    top: [70, 150, 55], top2: [70, 115, 45], body: [140, 95, 55],
+    rock: [120, 110, 100],
+    edge: '#7c5530', edgeTop: '#4f9a3c',
+    wind: 0.6,
+  },
+  deserto: {
+    name: 'Deserto',
+    sky: ['#3d7cc9', '#8cc2e8', '#f6e3b4'],
+    hills: ['rgba(214, 160, 110, 0.55)', 'rgba(190, 128, 82, 0.7)'],
+    sun: 'rgba(255, 250, 220, 0.95)',
+    top: [236, 200, 130], top2: [222, 182, 112], body: [205, 160, 95],
+    rock: [178, 98, 62],
+    edge: '#c99a5c', edgeTop: '#ecc882',
+    wind: 0.9,
+  },
+  neve: {
+    name: 'Neve',
+    sky: ['#16243f', '#4f6f9c', '#bcd2e8'],
+    hills: ['rgba(190, 210, 235, 0.45)', 'rgba(150, 175, 210, 0.6)'],
+    sun: 'rgba(240, 245, 255, 0.85)',
+    top: [245, 250, 255], top2: [222, 234, 246], body: [120, 128, 140],
+    rock: [150, 205, 235],
+    edge: '#78808c', edgeTop: '#f3f8ff',
+    wind: 0.7,
+    snow: true,
+  },
+  cidade: {
+    name: 'Cidade',
+    sky: ['#1d1638', '#6b3d6e', '#e2835e'],
+    hills: ['rgba(40, 30, 60, 0.6)', 'rgba(30, 22, 45, 0.75)'],
+    sun: 'rgba(255, 200, 150, 0.8)',
+    top: [80, 82, 88], top2: [95, 96, 100], body: [110, 92, 75],
+    rock: [150, 140, 130],
+    edge: '#6e5c4b', edgeTop: '#505258',
+    wind: 0.5,
+    skyline: true,
+  },
+  ilhas: {
+    name: 'Ilhas',
+    sky: ['#1f6fb5', '#79c3ec', '#d8f1fb'],
+    hills: ['rgba(90, 150, 170, 0.35)', 'rgba(70, 130, 150, 0.45)'],
+    sun: 'rgba(255, 252, 220, 0.95)',
+    top: [80, 175, 70], top2: [225, 205, 150], body: [190, 160, 110],
+    rock: [105, 100, 98],
+    edge: '#b99a68', edgeTop: '#e8d6a0',
+    wind: 0.8,
+    water: 770,
+  },
+};
+const THEME_KEYS = Object.keys(THEMES);
 
 // ---------------------------------------------------------------------------
 // Canvas e escala
@@ -52,6 +125,7 @@ const toWorld = (cx, cy) => ({ x: (cx - view.offX) / view.scale, y: (cy - view.o
 // ---------------------------------------------------------------------------
 const rand = (a, b) => a + Math.random() * (b - a);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const pick = (arr) => arr[(Math.random() * arr.length) | 0];
 const randn = () => {
   let u = 0, v = 0;
   while (!u) u = Math.random();
@@ -75,6 +149,8 @@ const tctx = terrainCanvas.getContext('2d');
 let terrainImg = null;
 let edgeLeft = H, edgeRight = H;
 let farHills = [];
+let skyline = [];
+let decor = [];
 
 function solidAt(x, y) {
   const ix = x | 0, iy = y | 0;
@@ -82,11 +158,11 @@ function solidAt(x, y) {
   return mask[iy * W + ix];
 }
 
-function fillEllipse(cx, cy, rx, ry, type) {
-  for (let y = Math.max(0, (cy - ry) | 0); y < Math.min(H, cy + ry); y++) {
-    for (let x = Math.max(0, (cx - rx) | 0); x < Math.min(W, cx + rx); x++) {
+function fillEllipse(cx, cy, rx, ry, type, wobbleAmt = 0.12) {
+  for (let y = Math.max(0, (cy - ry * 1.2) | 0); y < Math.min(H, cy + ry * 1.2); y++) {
+    for (let x = Math.max(0, (cx - rx * 1.2) | 0); x < Math.min(W, cx + rx * 1.2); x++) {
       const dx = (x - cx) / rx, dy = (y - cy) / ry;
-      const wobble = 1 + 0.12 * Math.sin(Math.atan2(dy, dx) * 5 + cx);
+      const wobble = 1 + wobbleAmt * Math.sin(Math.atan2(dy, dx) * 5 + cx);
       if (dx * dx + dy * dy < wobble) mask[y * W + x] = type;
     }
   }
@@ -98,26 +174,36 @@ function fillRect(x0, y0, w, h, type) {
   }
 }
 
-function generateTerrain(bases) {
-  mask.fill(0);
-  const s1 = rand(0, 100), s2 = rand(0, 100);
-  const groundY = 720;
-  const peakX = W / 2 + rand(-90, 90);
-  const peakH = rand(260, 400);
-  const peakW = rand(150, 230);
-  const heights = new Float32Array(W);
+// polígono simples (lista de pontos), preenchido por teste de ponto
+function fillPoly(pts, type) {
+  let minX = W, maxX = 0, minY = H, maxY = 0;
+  for (const [x, y] of pts) {
+    minX = Math.min(minX, x); maxX = Math.max(maxX, x);
+    minY = Math.min(minY, y); maxY = Math.max(maxY, y);
+  }
+  for (let y = Math.max(0, minY | 0); y < Math.min(H, maxY); y++) {
+    for (let x = Math.max(0, minX | 0); x < Math.min(W, maxX); x++) {
+      let inside = false;
+      for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+        const [xi, yi] = pts[i], [xj, yj] = pts[j];
+        if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+      }
+      if (inside) mask[y * W + x] = type;
+    }
+  }
+}
 
+// Cria a linha do chão, achatando onde ficam as bases
+function groundFrom(fn, bases, slope = 80) {
+  const heights = new Float32Array(W);
   for (let x = 0; x < W; x++) {
-    let y = groundY + Math.sin(x * 0.0045 + s1) * 28 + Math.sin(x * 0.013 + s2) * 12;
-    const d = (x - peakX) / peakW;
-    y -= peakH * Math.exp(-d * d * 1.6);
-    y += Math.sin(x * 0.05 + s1) * 4;
+    let y = fn(x);
     for (const b of bases) {
       const dist = Math.abs(x - b.x);
       const flat = b.w / 2 + 30;
       if (dist < flat) y = b.groundY;
-      else if (dist < flat + 80) {
-        const t = (dist - flat) / 80;
+      else if (dist < flat + slope) {
+        const t = (dist - flat) / slope;
         const k = t * t * (3 - 2 * t);
         y = b.groundY * (1 - k) + y * k;
       }
@@ -127,56 +213,222 @@ function generateTerrain(bases) {
   }
   edgeLeft = heights[0];
   edgeRight = heights[W - 1];
+  return heights;
+}
 
-  // Obstáculo de aço indestrutível no topo da montanha (às vezes)
-  if (Math.random() < 0.65) {
-    const pw = rand(26, 40), ph = rand(70, 150);
-    const top = heights[peakX | 0];
-    fillRect(peakX - pw / 2, top - ph, pw, ph + 30, STEEL);
-  }
+const GENERATORS = {
+  pradaria(bases) {
+    const s1 = rand(0, 100), s2 = rand(0, 100);
+    const peakX = W / 2 + rand(-90, 90), peakH = rand(260, 400), peakW = rand(150, 230);
+    const h = groundFrom((x) => {
+      const d = (x - peakX) / peakW;
+      return 720 + Math.sin(x * 0.0045 + s1) * 28 + Math.sin(x * 0.013 + s2) * 12 - peakH * Math.exp(-d * d * 1.6) + Math.sin(x * 0.05 + s1) * 4;
+    }, bases);
+    if (Math.random() < 0.65) {
+      const pw = rand(26, 40), ph = rand(70, 150);
+      fillRect(peakX - pw / 2, h[peakX | 0] - ph, pw, ph + 30, STEEL);
+    }
+    const islands = Math.random() < 0.5 ? 2 : 3;
+    for (let i = 0; i < islands; i++) {
+      const side = i % 2 === 0 ? -1 : 1;
+      const cx = peakX + side * rand(180, 330), cy = rand(230, 430);
+      fillEllipse(cx, cy, rand(55, 95), rand(22, 36), DIRT);
+      if (Math.random() < 0.35) fillRect(cx - 40, cy - 6, 80, 12, STEEL);
+    }
+    for (let i = 0; i < 10; i++) {
+      const x = rand(60, W - 60);
+      if (bases.some((b) => Math.abs(b.x - x) < 110)) continue;
+      decor.push({ kind: 'tree', x, y: h[x | 0], s: rand(0.7, 1.2) });
+    }
+  },
 
-  // Ilhas flutuantes de terra
-  const islands = Math.random() < 0.5 ? 2 : 3;
-  for (let i = 0; i < islands; i++) {
-    const side = i % 2 === 0 ? -1 : 1;
-    const cx = peakX + side * rand(180, 330);
-    const cy = rand(230, 430);
-    fillEllipse(cx, cy, rand(55, 95), rand(22, 36), DIRT);
-    if (Math.random() < 0.35) fillRect(cx - 40, cy - 6, 80, 12, STEEL);
-  }
+  deserto(bases) {
+    const s1 = rand(0, 100), s2 = rand(0, 100);
+    const h = groundFrom((x) => 730 + Math.sin(x * 0.006 + s1) * 40 + Math.sin(x * 0.017 + s2) * 14, bases, 110);
+    // mesa (planalto de rocha) no centro
+    const mx = W / 2 + rand(-80, 80), mw = rand(150, 230), mh = rand(220, 330);
+    const top = 730 - mh;
+    fillPoly([[mx - mw / 2 - 60, H], [mx - mw / 2, top + 20], [mx - mw / 2 + 20, top], [mx + mw / 2 - 20, top], [mx + mw / 2, top + 20], [mx + mw / 2 + 60, H]], ROCK);
+    // areia no topo da mesa
+    fillEllipse(mx + rand(-30, 30), top + 4, mw * 0.4, 14, DIRT, 0.05);
+    // arco de pedra de um dos lados
+    const side = Math.random() < 0.5 ? -1 : 1;
+    const ax = mx + side * rand(250, 330), ar = rand(70, 95), ay = h[ax | 0] + 10;
+    for (let y = Math.max(0, ay - ar - 30); y < ay; y++) {
+      for (let x = ax - ar - 30; x < ax + ar + 30; x++) {
+        const d = Math.hypot(x - ax, y - ay);
+        if (d > ar && d < ar + 28 && x >= 0 && x < W) mask[(y | 0) * W + (x | 0)] = ROCK;
+      }
+    }
+    // pirâmide de pedra do outro lado (às vezes)
+    if (Math.random() < 0.6) {
+      const px = mx - side * rand(240, 320), pb = h[px | 0] + 20, ph = rand(110, 170);
+      fillPoly([[px - ph, pb], [px, pb - ph], [px + ph, pb]], ROCK);
+      if (Math.random() < 0.5) fillRect(px - 8, pb - ph - 4, 16, 18, STEEL);
+    }
+    for (let i = 0; i < 8; i++) {
+      const x = rand(60, W - 60);
+      if (bases.some((b) => Math.abs(b.x - x) < 110) || Math.abs(x - mx) < mw) continue;
+      decor.push({ kind: 'cactus', x, y: h[x | 0], s: rand(0.7, 1.2) });
+    }
+  },
+
+  neve(bases) {
+    const s1 = rand(0, 100);
+    const peakX = W / 2 + rand(-70, 70), peakH = rand(330, 450), peakW = rand(120, 170);
+    const h = groundFrom((x) => {
+      const d = (x - peakX) / peakW;
+      return 715 + Math.sin(x * 0.005 + s1) * 30 - peakH * Math.exp(-d * d * 1.3) * (1 + 0.08 * Math.sin(x * 0.08));
+    }, bases);
+    // espinhos de gelo
+    const spikes = 3 + ((Math.random() * 3) | 0);
+    for (let i = 0; i < spikes; i++) {
+      const x = peakX + rand(-1, 1) * peakW * 1.3;
+      const base = h[clamp(x | 0, 0, W - 1)] + 15;
+      const sh = rand(60, 130), sw = rand(16, 28);
+      fillPoly([[x - sw, base], [x + rand(-12, 12), base - sh], [x + sw, base]], ROCK);
+    }
+    // blocos de gelo flutuantes
+    for (let i = 0; i < 2; i++) {
+      const cx = peakX + (i ? 1 : -1) * rand(200, 320), cy = rand(260, 420);
+      fillPoly([[cx - 60, cy], [cx - 40, cy - 26], [cx + 50, cy - 22], [cx + 64, cy + 4], [cx + 20, cy + 30], [cx - 30, cy + 26]], ROCK);
+      fillEllipse(cx, cy - 26, 52, 8, DIRT, 0.05);
+    }
+    for (let i = 0; i < 9; i++) {
+      const x = rand(60, W - 60);
+      if (bases.some((b) => Math.abs(b.x - x) < 110) || Math.abs(x - peakX) < peakW * 1.4) continue;
+      decor.push({ kind: 'pine', x, y: h[x | 0], s: rand(0.7, 1.2) });
+    }
+  },
+
+  cidade(bases) {
+    const s1 = rand(0, 100);
+    const h = groundFrom((x) => 712 + Math.sin(x * 0.004 + s1) * 10, bases, 60);
+    // prédios de concreto, alinhados à grade das janelas
+    let x = 396 + ((Math.random() * 3) | 0) * 22;
+    const end = W - 400;
+    let tallest = null;
+    while (x < end - 60) {
+      const bw = 66 + ((Math.random() * 4) | 0) * 22;
+      if (x + bw > end) break;
+      const center = Math.abs(x + bw / 2 - W / 2) / (W / 2);
+      const bh = rand(120, 230) + (1 - center) * rand(80, 200);
+      const groundAt = h[(x + bw / 2) | 0];
+      fillRect(x, groundAt - bh, bw, bh + 20, CONCRETE);
+      if (!tallest || bh > tallest.bh) tallest = { x, bw, bh, groundAt };
+      x += bw + 22 * (1 + ((Math.random() * 4) | 0));
+    }
+    // antena de aço no prédio mais alto
+    if (tallest) {
+      const top = tallest.groundAt - tallest.bh;
+      fillRect(tallest.x + tallest.bw / 2 - 5, top - rand(60, 110), 10, 120, STEEL);
+    }
+    // passarela de aço flutuante
+    if (Math.random() < 0.6) {
+      const cx = W / 2 + rand(-200, 200);
+      fillRect(cx - 70, rand(220, 320), 140, 12, STEEL);
+    }
+    for (let i = 0; i < 7; i++) {
+      const xx = rand(60, W - 60);
+      if (bases.some((b) => Math.abs(b.x - xx) < 110) || solidAt(xx, h[xx | 0] - 6)) continue;
+      decor.push({ kind: 'lamp', x: xx, y: h[xx | 0], s: 1 });
+    }
+  },
+
+  ilhas(bases) {
+    const s1 = rand(0, 100);
+    const islets = [W / 2 + rand(-260, -160), W / 2 + rand(160, 260)];
+    groundFrom((x) => {
+      let y = 865 + Math.sin(x * 0.01 + s1) * 10;
+      for (const ix of islets) {
+        const d = (x - ix) / 70;
+        y -= 150 * Math.exp(-d * d * 1.5);
+      }
+      return y;
+    }, bases, 140);
+    // rochedo no meio do mar
+    const sx = W / 2 + rand(-40, 40), stop = rand(330, 450);
+    fillPoly([[sx - 70, 880], [sx - 46, stop + 40], [sx - 20, stop], [sx + 26, stop + 10], [sx + 52, stop + 60], [sx + 70, 880]], ROCK);
+    if (Math.random() < 0.5) fillRect(sx - 6, stop - 70, 12, 80, STEEL);
+    // ilha flutuante
+    fillEllipse(W / 2 + rand(-120, 120), rand(200, 280), rand(60, 90), 24, DIRT);
+    for (const ix of islets) decor.push({ kind: 'palm', x: ix + rand(-20, 20), y: 0, s: rand(0.8, 1.1), snap: true });
+    for (const b of bases) decor.push({ kind: 'palm', x: b.x - b.dir * rand(110, 150), y: 0, s: rand(0.8, 1.1), snap: true });
+  },
+};
+
+function generateTerrain(bases, themeKey) {
+  mask.fill(0);
+  decor = [];
+  const T = THEMES[themeKey];
+  GENERATORS[themeKey](bases);
 
   // Fundo do mapa: rocha indestrutível
   fillRect(0, H - 14, W, 14, STEEL);
 
-  paintTerrain();
+  // decorações que precisam encostar no chão
+  for (const d of decor) {
+    if (d.snap) {
+      let y = 0;
+      while (y < H && !solidAt(d.x, y)) y++;
+      d.y = y;
+    }
+  }
 
-  // Colinas decorativas ao fundo
+  paintTerrain(T);
+
   farHills = [];
   for (let layer = 0; layer < 2; layer++) {
     const pts = [];
     const base = 560 + layer * 60;
     const o = rand(0, 100);
-    for (let x = -200; x <= W + 200; x += 40) {
-      pts.push([x, base - 70 * (1 - layer * 0.4) * (0.5 + 0.5 * Math.sin(x * 0.006 + o)) - 30 * Math.sin(x * 0.017 + o * 2)]);
+    const amp = themeKey === 'neve' ? 140 : themeKey === 'deserto' ? 50 : 70;
+    for (let x = -400; x <= W + 400; x += 40) {
+      pts.push([x, base - amp * (1 - layer * 0.4) * (0.5 + 0.5 * Math.sin(x * 0.006 + o)) - 30 * Math.sin(x * 0.017 + o * 2)]);
     }
     farHills.push(pts);
   }
+
+  skyline = [];
+  if (T.skyline) {
+    for (let x = -400; x < W + 400;) {
+      const w = rand(40, 110);
+      skyline.push({ x, w, h: rand(80, 320), lit: Math.random() });
+      x += w + rand(4, 20);
+    }
+  }
 }
 
-function pixelColor(type, x, y, depth) {
+function pixelColor(type, x, y, depth, T) {
   const n = hash(x, y);
   if (type === STEEL) {
     const stripe = ((x + y) >> 3) & 1 ? 8 : 0;
     const v = 105 + n * 20 + stripe;
     return [v, v + 6, v + 14];
   }
-  if (depth < 7) return [70 + n * 25, 150 + n * 30, 55 + n * 15];
-  if (depth < 10) return [70 + n * 20, 115 + n * 20, 45];
+  if (type === ROCK) {
+    const strata = Math.sin(y * 0.25 + Math.sin(x * 0.03) * 2) * 10;
+    const r = T.rock;
+    const k = 1 - Math.min(depth / 500, 0.25);
+    return [(r[0] + strata + n * 18) * k, (r[1] + strata + n * 16) * k, (r[2] + strata + n * 14) * k];
+  }
+  if (type === CONCRETE) {
+    const wx = x % 22, wy = y % 26;
+    if (wx >= 6 && wx < 16 && wy >= 8 && wy < 18 && depth > 12) {
+      const lit = hash((x / 22) | 0, (y / 26) | 0) > 0.55;
+      return lit ? [255, 214, 120] : [40, 50, 70];
+    }
+    const v = 120 + n * 18;
+    return [v, v - 6, v - 14];
+  }
+  if (depth < 7) return [T.top[0] + n * 25, T.top[1] + n * 25, T.top[2] + n * 15];
+  if (depth < 10) return [T.top2[0] + n * 20, T.top2[1] + n * 20, T.top2[2] + n * 15];
   const dark = Math.min(depth / 300, 0.45);
-  return [(140 + n * 30) * (1 - dark), (95 + n * 22) * (1 - dark), (55 + n * 15) * (1 - dark)];
+  const b = T.body;
+  return [(b[0] + n * 30) * (1 - dark), (b[1] + n * 22) * (1 - dark), (b[2] + n * 15) * (1 - dark)];
 }
 
-function paintTerrain() {
+function paintTerrain(T) {
   terrainImg = tctx.createImageData(W, H);
   const d = terrainImg.data;
   for (let x = 0; x < W; x++) {
@@ -185,10 +437,10 @@ function paintTerrain() {
       const i = y * W + x;
       const m = mask[i];
       if (!m) { depth = 0; prev = 0; continue; }
-      if (m !== prev) depth = m === DIRT && prev === STEEL ? 12 : 0;
+      if (m !== prev) depth = m === DIRT && prev && prev !== DIRT ? 12 : 0;
       prev = m;
       depth++;
-      const [r, g, b] = pixelColor(m, x, y, depth);
+      const [r, g, b] = pixelColor(m, x, y, depth, T);
       const p = i * 4;
       d[p] = r; d[p + 1] = g; d[p + 2] = b; d[p + 3] = 255;
     }
@@ -198,19 +450,21 @@ function paintTerrain() {
 
 function carve(cx, cy, r) {
   const rim = r + 5;
+  const hard = r * 0.5;
   const x0 = Math.max(0, (cx - rim) | 0), x1 = Math.min(W - 1, (cx + rim) | 0);
   const y0 = Math.max(0, (cy - rim) | 0), y1 = Math.min(H - 1, (cy + rim) | 0);
   const d = terrainImg.data;
   for (let y = y0; y <= y1; y++) {
     for (let x = x0; x <= x1; x++) {
       const i = y * W + x;
-      if (mask[i] !== DIRT) continue;
+      const m = mask[i];
+      if (!m || m === STEEL) continue;
       const dist = Math.hypot(x - cx, y - cy);
-      const edge = r + hash(x, y) * 4 - 2;
-      if (dist < edge) {
+      const limit = (m === DIRT ? r : hard) + hash(x, y) * 4 - 2;
+      if (dist < limit) {
         mask[i] = 0;
         d[i * 4 + 3] = 0;
-      } else if (dist < rim) {
+      } else if (dist < (m === DIRT ? rim : hard + 5)) {
         const p = i * 4;
         d[p] *= 0.55; d[p + 1] *= 0.5; d[p + 2] *= 0.5;
       }
@@ -225,14 +479,16 @@ function carve(cx, cy, r) {
 const state = {
   mode: 'cpu',          // 'cpu' | 'pvp'
   difficulty: 1,
+  mapChoice: 'random',  // 'random' ou uma chave de THEMES
+  theme: 'pradaria',
   phase: 'menu',        // menu | aiming | flying | settling | over
   bases: [],
   turn: 0,
   wind: 0,
-  shell: null,
-  trail: [],
+  shells: [],
   particles: [],
   clouds: [],
+  flakes: [],
   shake: 0,
   settleTimer: 0,
   banner: { text: '', t: 0 },
@@ -240,6 +496,8 @@ const state = {
   ai: null,
   time: 0,
 };
+
+const T = () => THEMES[state.theme];
 
 function makeBase(side) {
   const left = side === 0;
@@ -258,6 +516,8 @@ function makeBase(side) {
     hp: MAX_HP,
     shownHp: MAX_HP,
     flash: 0,
+    weapon: 0,
+    ammo: WEAPONS.map((w) => w.ammo),
   };
 }
 
@@ -269,30 +529,38 @@ function isHuman(b) {
   return state.mode === 'pvp' || b.side === 0;
 }
 
-function newGame(mode) {
-  state.mode = mode;
+function setupMap() {
+  state.theme = state.mapChoice === 'random' ? pick(THEME_KEYS) : state.mapChoice;
   state.bases = [makeBase(0), makeBase(1)];
-  generateTerrain(state.bases);
-  state.turn = Math.random() < 0.5 ? 0 : 1;
-  if (mode === 'cpu') state.turn = 0;
-  state.wind = rand(-0.6, 0.6);
-  state.shell = null;
-  state.trail = [];
-  state.particles = [];
+  if (state.theme === 'ilhas') state.bases.forEach((b) => { b.groundY = 700 + rand(-15, 10); });
+  generateTerrain(state.bases, state.theme);
   state.clouds = Array.from({ length: 7 }, () => ({ x: rand(-200, W + 200), y: rand(40, 260), s: rand(0.6, 1.4) }));
-  state.shake = 0;
-  hide(menuEl); hide(overEl); show(pauseBtn);
-  startTurn();
+  state.flakes = T().snow ? Array.from({ length: 140 }, () => ({ x: rand(-100, W + 100), y: rand(-50, H), s: rand(0.5, 1.5) })) : [];
 }
 
-function startTurn() {
+function newGame(mode) {
+  state.mode = mode;
+  setupMap();
+  state.turn = mode === 'cpu' ? 0 : Math.random() < 0.5 ? 0 : 1;
+  state.wind = rand(-0.6, 0.6) * T().wind;
+  state.shells = [];
+  state.particles = [];
+  state.shake = 0;
+  hide(menuEl); hide(overEl); show(pauseBtn);
+  startTurn(true);
+}
+
+function startTurn(first = false) {
   state.phase = 'aiming';
   const b = state.bases[state.turn];
-  state.banner = { text: isHuman(b) && state.mode === 'cpu' ? 'Sua vez!' : `Vez do ${b.name}`, t: 1.6 };
+  if (!b.ammo[b.weapon]) b.weapon = 0;
+  const label = isHuman(b) && state.mode === 'cpu' ? 'Sua vez!' : `Vez do ${b.name}`;
+  state.banner = { text: first ? `${THEMES[state.theme].name} · ${label}` : label, t: 1.6 };
   Sound.play('turn');
   state.ai = null;
   if (!isHuman(b)) {
     const plan = planShot(b, state.bases[1 - b.side]);
+    b.weapon = plan.weapon;
     state.ai = { ...plan, t: 0, fromA: b.angle, fromP: b.power };
   }
 }
@@ -301,8 +569,9 @@ function nextTurn() {
   const [a, b] = state.bases;
   if (a.hp <= 0 || b.hp <= 0) return gameOver();
   state.turn = 1 - state.turn;
-  state.wind = clamp(state.wind + rand(-0.45, 0.45), -1, 1);
-  if (Math.random() < 0.15) state.wind = rand(-1, 1);
+  const maxW = T().wind;
+  state.wind = clamp(state.wind + rand(-0.45, 0.45), -maxW, maxW);
+  if (Math.random() < 0.15) state.wind = rand(-maxW, maxW);
   startTurn();
 }
 
@@ -328,19 +597,24 @@ function gameOver() {
 }
 
 // ---------------------------------------------------------------------------
-// Física do projétil
+// Física dos projéteis
 // ---------------------------------------------------------------------------
-function launch(b) {
+function launch(b, weaponIdx = 0) {
   const p = pivot(b);
   const a = (b.angle * Math.PI) / 180;
   const speed = b.power * MAX_SPEED;
   return {
     x: p.x + Math.cos(a) * BARREL * b.dir,
     y: p.y - Math.sin(a) * BARREL,
+    px: 0, py: 0,
     vx: Math.cos(a) * speed * b.dir,
     vy: -Math.sin(a) * speed,
     t: 0,
     owner: b.side,
+    weapon: WEAPONS[weaponIdx],
+    bounces: 3,
+    split: false,
+    trail: [],
   };
 }
 
@@ -352,22 +626,101 @@ function baseAt(x, y, ignore = -1) {
   return null;
 }
 
-// Avança um passo. Retorna null (voando), 'hit' (bateu em algo) ou 'out' (saiu do mapa).
-function step(s, wind) {
-  s.vx += wind * WIND_ACC * DT;
-  s.vy += GRAVITY * DT;
+// Avança um passo simples (usado na simulação da IA e na prévia).
+// Retorna null (voando), 'hit', 'water' ou 'out'.
+function step(s, wind, gravity = true) {
+  s.px = s.x; s.py = s.y;
+  if (gravity) {
+    s.vx += wind * WIND_ACC * DT;
+    s.vy += GRAVITY * DT;
+  }
   s.x += s.vx * DT;
   s.y += s.vy * DT;
   s.t += DT;
   if (s.x < -400 || s.x > W + 400 || s.y > H + 40) return 'out';
   if (solidAt(s.x, s.y) || baseAt(s.x, s.y, s.t < 0.2 ? s.owner : -1)) return 'hit';
+  const water = T().water;
+  if (water && s.y > water + 4) return 'water';
   return null;
+}
+
+// Normal aproximada da superfície (aponta para fora do terreno)
+function surfaceNormal(x, y) {
+  let nx = 0, ny = 0;
+  for (let dy = -6; dy <= 6; dy += 2) {
+    for (let dx = -6; dx <= 6; dx += 2) {
+      if (solidAt(x + dx, y + dy)) { nx -= dx; ny -= dy; }
+    }
+  }
+  const l = Math.hypot(nx, ny);
+  return l ? { x: nx / l, y: ny / l } : { x: 0, y: -1 };
+}
+
+function updateShell(s) {
+  const w = s.weapon;
+  let gravity = true;
+
+  if (w.id === 'homing' && s.t > 0.45 && s.t < 5) {
+    gravity = false;
+    const target = state.bases[1 - s.owner];
+    const tx = target.x, ty = target.groundY - target.h / 2;
+    const cur = Math.atan2(s.vy, s.vx);
+    const want = Math.atan2(ty - s.y, tx - s.x);
+    let diff = want - cur;
+    while (diff > Math.PI) diff -= Math.PI * 2;
+    while (diff < -Math.PI) diff += Math.PI * 2;
+    const turn = clamp(diff, -2.6 * DT, 2.6 * DT);
+    const speed = Math.hypot(s.vx, s.vy);
+    const ns = speed + (560 - speed) * Math.min(1, DT * 2);
+    s.vx = Math.cos(cur + turn) * ns;
+    s.vy = Math.sin(cur + turn) * ns;
+    s.vx += state.wind * WIND_ACC * 0.25 * DT;
+    if (Math.random() < 0.25) {
+      state.particles.push({ x: s.x, y: s.y, vx: -s.vx * 0.1 + rand(-20, 20), vy: -s.vy * 0.1 + rand(-20, 20), life: 0.5, max: 0.5, r: rand(3, 6), kind: 'smoke' });
+    }
+  }
+
+  if (w.id === 'cluster' && !s.split && s.vy > 0 && s.t > 0.3) {
+    s.split = true;
+    s.dead = true;
+    Sound.play('fire');
+    for (let i = 0; i < 5; i++) {
+      const c = { ...s, trail: [], weapon: { ...WEAPONS[0], id: 'bomblet', radius: w.radius, dmg: w.dmg }, split: true, dead: false, t: 1 };
+      c.vx = s.vx + (i - 2) * 80;
+      c.vy = s.vy - 40 + Math.abs(i - 2) * 25;
+      state.shells.push(c);
+    }
+    state.particles.push({ x: s.x, y: s.y, vx: 0, vy: 0, life: 0.25, max: 0.25, r: 26, kind: 'flash' });
+    return;
+  }
+
+  const r = step(s, state.wind, gravity);
+  if (r === 'out') { s.dead = true; return; }
+  if (r === 'water') { splash(s.x, T().water); s.dead = true; return; }
+  if (r === 'hit') {
+    const hitBase = baseAt(s.x, s.y, s.t < 0.2 ? s.owner : -1);
+    if (w.id === 'bouncer' && !hitBase && s.bounces > 0) {
+      const n = surfaceNormal(s.x, s.y);
+      s.x = s.px; s.y = s.py;
+      const dot = s.vx * n.x + s.vy * n.y;
+      s.vx = (s.vx - 2 * dot * n.x) * 0.72;
+      s.vy = (s.vy - 2 * dot * n.y) * 0.72;
+      s.bounces--;
+      Sound.play('hit');
+      for (let i = 0; i < 6; i++) state.particles.push({ x: s.x, y: s.y, vx: rand(-80, 80), vy: rand(-160, -40), life: 0.5, max: 0.5, r: 3, kind: 'debris' });
+      if (Math.hypot(s.vx, s.vy) > 90) return;
+    }
+    explode(s.x, s.y, w.radius, w.dmg);
+    s.dead = true;
+  }
 }
 
 function fire() {
   const b = state.bases[state.turn];
-  state.shell = launch(b);
-  state.trail = [];
+  const wi = b.weapon;
+  if (!b.ammo[wi]) return;
+  if (b.ammo[wi] !== Infinity) b.ammo[wi]--;
+  state.shells = [launch(b, wi)];
   state.phase = 'flying';
   Sound.play('fire');
   const p = pivot(b);
@@ -381,37 +734,45 @@ function fire() {
   }
 }
 
-function explode(x, y) {
-  carve(x, y, BLAST_R);
-  state.shake = 14;
+function splash(x, y) {
+  Sound.play('hit');
+  for (let i = 0; i < 24; i++) {
+    state.particles.push({ x: x + rand(-8, 8), y, vx: rand(-90, 90), vy: rand(-380, -120), life: rand(0.6, 1.1), max: 1.1, r: rand(2, 5), kind: 'water' });
+  }
+}
+
+function explode(x, y, radius, dmgScale) {
+  carve(x, y, radius);
+  state.shake = Math.min(22, 8 + radius * 0.15);
   Sound.play('explosion');
-  if (navigator.vibrate) navigator.vibrate(60);
+  if (navigator.vibrate) navigator.vibrate(radius > 60 ? 120 : 60);
 
   for (const b of state.bases) {
     const nx = clamp(x, b.x - b.w / 2, b.x + b.w / 2);
     const ny = clamp(y, b.groundY - b.h - 10, b.groundY);
     const d = Math.hypot(x - nx, y - ny);
-    const reach = BLAST_R + 24;
+    const reach = radius + 24;
     if (d < reach) {
-      const dmg = Math.round(12 + 26 * (1 - d / reach));
+      const dmg = Math.round((12 + 26 * (1 - d / reach)) * dmgScale);
       b.hp = Math.max(0, b.hp - dmg);
       b.flash = 0.5;
-      state.particles.push({ x: b.x, y: b.groundY - b.h - 40, vx: 0, vy: -50, life: 1.3, max: 1.3, text: `-${dmg}`, kind: 'text' });
+      state.particles.push({ x: b.x + rand(-20, 20), y: b.groundY - b.h - 40, vx: 0, vy: -50, life: 1.3, max: 1.3, text: `-${dmg}`, kind: 'text' });
       Sound.play('hit');
     }
   }
 
-  state.particles.push({ x, y, vx: 0, vy: 0, life: 0.35, max: 0.35, r: BLAST_R * 1.5, kind: 'flash' });
-  for (let i = 0; i < 26; i++) {
-    const a = rand(0, Math.PI * 2), sp = rand(80, 420);
+  const k = radius / 46;
+  state.particles.push({ x, y, vx: 0, vy: 0, life: 0.35, max: 0.35, r: radius * 1.5, kind: 'flash' });
+  for (let i = 0; i < 26 * k; i++) {
+    const a = rand(0, Math.PI * 2), sp = rand(80, 420) * Math.sqrt(k);
     state.particles.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 120, life: rand(0.6, 1.4), max: 1.4, r: rand(2, 5), kind: 'debris' });
   }
-  for (let i = 0; i < 16; i++) {
-    state.particles.push({ x: x + rand(-20, 20), y: y + rand(-20, 20), vx: rand(-40, 40), vy: rand(-90, -20), life: rand(0.8, 1.8), max: 1.8, r: rand(12, 26), kind: 'smoke' });
+  for (let i = 0; i < 16 * k; i++) {
+    state.particles.push({ x: x + rand(-20, 20) * k, y: y + rand(-20, 20) * k, vx: rand(-40, 40), vy: rand(-90, -20), life: rand(0.8, 1.8), max: 1.8, r: rand(12, 26) * k, kind: 'smoke' });
   }
-  for (let i = 0; i < 12; i++) {
-    const a = rand(0, Math.PI * 2), sp = rand(60, 220);
-    state.particles.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: rand(0.2, 0.5), max: 0.5, r: rand(6, 14), kind: 'fire' });
+  for (let i = 0; i < 12 * k; i++) {
+    const a = rand(0, Math.PI * 2), sp = rand(60, 220) * k;
+    state.particles.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: rand(0.2, 0.5), max: 0.5, r: rand(6, 14) * k, kind: 'fire' });
   }
 }
 
@@ -443,10 +804,36 @@ function planShot(me, target) {
     }
   }
   const diff = DIFFICULTIES[state.difficulty];
+
+  // Escolha de arma: teleguiado quando não acha um tiro limpo,
+  // pesada/fragmentação quando o tiro é bom; às vezes guarda munição.
+  const idx = (id) => WEAPONS.findIndex((w) => w.id === id);
+  const has = (id) => me.ammo[idx(id)] > 0;
+  let weapon = 0;
+  if (best.score > 90 && has('homing')) weapon = idx('homing');
+  else if (best.score < 60 && has('heavy') && Math.random() < 0.5) weapon = idx('heavy');
+  else if (best.score < 80 && has('cluster') && Math.random() < 0.4) weapon = idx('cluster');
+
   return {
+    weapon,
     angle: clamp(best.angle + randn() * diff.angleErr, 5, 88),
     power: clamp(best.power + randn() * diff.powerErr, 0.15, 1),
   };
+}
+
+// ---------------------------------------------------------------------------
+// Barra de armas (desenhada no canvas, tocável)
+// ---------------------------------------------------------------------------
+const SLOT_W = 142, SLOT_H = 66, SLOT_GAP = 8;
+function slotRects() {
+  const total = WEAPONS.length * SLOT_W + (WEAPONS.length - 1) * SLOT_GAP;
+  const bottom = Math.min(H, H + view.offY / view.scale) - 12;
+  const x0 = W / 2 - total / 2;
+  return WEAPONS.map((_, i) => ({ x: x0 + i * (SLOT_W + SLOT_GAP), y: bottom - SLOT_H, w: SLOT_W, h: SLOT_H }));
+}
+
+function slotAt(p) {
+  return slotRects().findIndex((r) => p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h);
 }
 
 // ---------------------------------------------------------------------------
@@ -461,9 +848,14 @@ canvas.addEventListener('pointerdown', (e) => {
   Sound.init();
   const b = currentHuman();
   if (!b) return;
-  canvas.setPointerCapture(e.pointerId);
   const p = toWorld(e.clientX, e.clientY);
-  state.drag = { id: e.pointerId, sx: p.x, sy: p.y, x: p.x, y: p.y, startA: b.angle, startP: b.power, moved: false };
+  const slot = slotAt(p);
+  if (slot >= 0) {
+    if (b.ammo[slot] > 0) { b.weapon = slot; Sound.play('turn'); }
+    return;
+  }
+  canvas.setPointerCapture(e.pointerId);
+  state.drag = { id: e.pointerId, sx: p.x, sy: p.y, x: p.x, y: p.y, moved: false };
 });
 
 canvas.addEventListener('pointermove', (e) => {
@@ -496,6 +888,13 @@ canvas.addEventListener('pointercancel', (e) => {
   if (state.drag && state.drag.id === e.pointerId) state.drag = null;
 });
 
+// teclado (útil no computador): 1-5 escolhem a arma
+window.addEventListener('keydown', (e) => {
+  const b = currentHuman();
+  const n = parseInt(e.key, 10);
+  if (b && n >= 1 && n <= WEAPONS.length && b.ammo[n - 1] > 0) b.weapon = n - 1;
+});
+
 // ---------------------------------------------------------------------------
 // Atualização
 // ---------------------------------------------------------------------------
@@ -508,6 +907,13 @@ function update(dt) {
     c.x += (8 + state.wind * 40) * c.s * dt;
     if (c.x > W + 250) c.x = -250;
     if (c.x < -250) c.x = W + 250;
+  }
+  for (const f of state.flakes) {
+    f.x += (state.wind * 90 + Math.sin(state.time * 2 + f.s * 10) * 15) * dt;
+    f.y += 45 * f.s * dt;
+    if (f.y > H) { f.y = -10; f.x = rand(-100, W + 100); }
+    if (f.x > W + 120) f.x = -100;
+    if (f.x < -120) f.x = W + 100;
   }
 
   for (const b of state.bases) {
@@ -526,18 +932,18 @@ function update(dt) {
     if (ai.t > 1.9) { state.ai = null; fire(); }
   }
 
-  if (state.phase === 'flying' && state.shell) {
-    const s = state.shell;
+  if (state.phase === 'flying') {
     let steps = Math.round(dt / DT);
     while (steps-- > 0) {
-      const r = step(s, state.wind);
-      if (r === 'hit') { explode(s.x, s.y); state.shell = null; break; }
-      if (r === 'out') { state.shell = null; break; }
+      for (const s of state.shells.slice()) if (!s.dead) updateShell(s);
     }
-    if (state.shell) {
-      state.trail.push({ x: s.x, y: s.y });
-      if (state.trail.length > 40) state.trail.shift();
-    } else {
+    for (const s of state.shells) {
+      if (s.dead) continue;
+      s.trail.push({ x: s.x, y: s.y });
+      if (s.trail.length > 40) s.trail.shift();
+    }
+    state.shells = state.shells.filter((s) => !s.dead);
+    if (!state.shells.length) {
       state.phase = 'settling';
       state.settleTimer = 1.0;
     }
@@ -552,7 +958,7 @@ function update(dt) {
     p.life -= dt;
     p.x += p.vx * dt;
     p.y += p.vy * dt;
-    if (p.kind === 'debris') p.vy += GRAVITY * dt;
+    if (p.kind === 'debris' || p.kind === 'water') p.vy += GRAVITY * dt;
     if (p.kind === 'smoke') { p.vx *= 0.98; p.r += dt * 10; }
     if (p.kind === 'fire') { p.vx *= 0.9; p.vy *= 0.9; }
   }
@@ -563,23 +969,24 @@ function update(dt) {
 // Desenho
 // ---------------------------------------------------------------------------
 function drawSky() {
+  const sky = T().sky;
   const g = ctx.createLinearGradient(0, 0, 0, view.ch);
-  g.addColorStop(0, '#2b4a78');
-  g.addColorStop(0.55, '#e88f5c');
-  g.addColorStop(1, '#f5c27a');
+  g.addColorStop(0, sky[0]);
+  g.addColorStop(0.55, sky[1]);
+  g.addColorStop(1, sky[2]);
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, view.cw, view.ch);
 }
 
 function drawBackground() {
-  ctx.fillStyle = 'rgba(255, 236, 180, 0.9)';
+  const th = T();
+  ctx.fillStyle = th.sun;
   ctx.beginPath();
   ctx.arc(1240, 230, 60, 0, Math.PI * 2);
   ctx.fill();
 
-  const colors = ['rgba(80, 70, 110, 0.55)', 'rgba(60, 55, 85, 0.7)'];
   farHills.forEach((pts, i) => {
-    ctx.fillStyle = colors[i];
+    ctx.fillStyle = th.hills[i];
     ctx.beginPath();
     ctx.moveTo(-400, H);
     for (const [x, y] of pts) ctx.lineTo(x, y);
@@ -587,6 +994,17 @@ function drawBackground() {
     ctx.closePath();
     ctx.fill();
   });
+
+  for (const s of skyline) {
+    ctx.fillStyle = 'rgba(25, 18, 40, 0.75)';
+    ctx.fillRect(s.x, 700 - s.h, s.w, s.h + 200);
+    ctx.fillStyle = 'rgba(255, 210, 130, 0.35)';
+    for (let y = 700 - s.h + 10; y < 690; y += 22) {
+      for (let x = s.x + 6; x < s.x + s.w - 8; x += 16) {
+        if (hash(x | 0, y | 0) < s.lit * 0.6) ctx.fillRect(x, y, 6, 8);
+      }
+    }
+  }
 
   ctx.fillStyle = 'rgba(255,255,255,0.75)';
   for (const c of state.clouds) {
@@ -599,20 +1017,94 @@ function drawBackground() {
   }
 }
 
+function drawDecor() {
+  for (const d of decor) {
+    const { x, y, s } = d;
+    if (solidAt(x, y + 3) === 0) continue; // chão destruído embaixo: some
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(s, s);
+    if (d.kind === 'tree') {
+      ctx.fillStyle = '#5b3b22'; ctx.fillRect(-4, -26, 8, 28);
+      ctx.fillStyle = '#3f8a3a';
+      ctx.beginPath(); ctx.arc(0, -36, 20, 0, Math.PI * 2); ctx.arc(-12, -28, 13, 0, Math.PI * 2); ctx.arc(12, -28, 13, 0, Math.PI * 2); ctx.fill();
+    } else if (d.kind === 'cactus') {
+      ctx.fillStyle = '#4c8a46';
+      ctx.fillRect(-6, -46, 12, 48);
+      ctx.fillRect(-20, -30, 8, 18); ctx.fillRect(-20, -18, 16, 7);
+      ctx.fillRect(12, -38, 8, 18); ctx.fillRect(4, -26, 16, 7);
+    } else if (d.kind === 'pine') {
+      ctx.fillStyle = '#4a3322'; ctx.fillRect(-3, -12, 6, 14);
+      ctx.fillStyle = '#2f5d48';
+      for (let i = 0; i < 3; i++) {
+        ctx.beginPath(); ctx.moveTo(-20 + i * 4, -10 - i * 16); ctx.lineTo(0, -38 - i * 16); ctx.lineTo(20 - i * 4, -10 - i * 16); ctx.fill();
+      }
+      ctx.fillStyle = '#f3f8ff';
+      ctx.beginPath(); ctx.moveTo(-8, -66); ctx.lineTo(0, -70); ctx.lineTo(8, -66); ctx.lineTo(0, -80); ctx.fill();
+    } else if (d.kind === 'lamp') {
+      ctx.fillStyle = '#2a2a30'; ctx.fillRect(-2, -60, 4, 62); ctx.fillRect(-2, -60, 16, 4);
+      ctx.fillStyle = 'rgba(255, 220, 140, 0.9)'; ctx.beginPath(); ctx.arc(12, -54, 4, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = 'rgba(255, 220, 140, 0.12)'; ctx.beginPath(); ctx.moveTo(8, -54); ctx.lineTo(-10, 0); ctx.lineTo(34, 0); ctx.fill();
+    } else if (d.kind === 'palm') {
+      ctx.strokeStyle = '#7a5530'; ctx.lineWidth = 7;
+      ctx.beginPath(); ctx.moveTo(0, 2); ctx.quadraticCurveTo(10, -30, 4, -62); ctx.stroke();
+      ctx.fillStyle = '#3c9a46';
+      for (let i = 0; i < 5; i++) {
+        const a = -Math.PI + (i / 4) * Math.PI;
+        ctx.beginPath();
+        ctx.ellipse(4 + Math.cos(a) * 20, -62 + Math.sin(a) * 8 + 6, 24, 6, a * 0.6, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
+}
+
 function drawTerrain() {
+  const th = T();
   ctx.drawImage(terrainCanvas, 0, 0);
   // estende o chão para as bordas da tela (telas mais largas que 16:9)
   const extra = view.offX / view.scale + 2;
   if (extra > 2) {
-    ctx.fillStyle = '#7c5530';
+    ctx.fillStyle = th.edge;
     ctx.fillRect(-extra, edgeLeft, extra, H - edgeLeft + 400);
     ctx.fillRect(W, edgeRight, extra, H - edgeRight + 400);
-    ctx.fillStyle = '#4f9a3c';
+    ctx.fillStyle = th.edgeTop;
     ctx.fillRect(-extra, edgeLeft, extra, 7);
     ctx.fillRect(W, edgeRight, extra, 7);
   }
-  ctx.fillStyle = '#5a3d22';
+  ctx.fillStyle = th.edge;
   ctx.fillRect(-W, H, W * 3, 600);
+}
+
+function drawWater() {
+  const wy = T().water;
+  if (!wy) return;
+  const extra = view.offX / view.scale + 4;
+  const waveY = (x) => wy + Math.sin(x * 0.03 + state.time * 2) * 4;
+  ctx.fillStyle = 'rgba(30, 110, 170, 0.72)';
+  ctx.beginPath();
+  ctx.moveTo(-extra, H + 600);
+  for (let x = -extra; x <= W + extra; x += 20) ctx.lineTo(x, waveY(x));
+  ctx.lineTo(W + extra, H + 600);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(220, 245, 255, 0.7)';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(-extra, waveY(-extra));
+  for (let x = -extra; x <= W + extra; x += 20) ctx.lineTo(x, waveY(x));
+  ctx.stroke();
+}
+
+function drawFlakes() {
+  if (!state.flakes.length) return;
+  ctx.fillStyle = 'rgba(255,255,255,0.85)';
+  for (const f of state.flakes) {
+    ctx.beginPath();
+    ctx.arc(f.x, f.y, 1.5 + f.s * 1.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
 }
 
 function drawBase(b) {
@@ -670,7 +1162,6 @@ function drawBase(b) {
   ctx.closePath();
   ctx.fill();
 
-  // dano (fumaça na base quando com pouca vida)
   if (b.hp < 40 && Math.random() < 0.15) {
     state.particles.push({ x: b.x + rand(-30, 30), y: top, vx: rand(-10, 10), vy: rand(-50, -30), life: 1.2, max: 1.2, r: rand(6, 12), kind: 'smoke' });
   }
@@ -692,7 +1183,6 @@ function drawAimInfo() {
   if (state.phase !== 'aiming' || !b) return;
   const human = isHuman(b);
 
-  // prévia curta da trajetória
   if (human) {
     const s = launch(b);
     ctx.fillStyle = 'rgba(255,255,255,0.85)';
@@ -706,7 +1196,6 @@ function drawAimInfo() {
     }
   }
 
-  // linha de arrasto
   const dr = state.drag;
   if (dr && dr.moved) {
     ctx.strokeStyle = 'rgba(255,255,255,0.35)';
@@ -723,9 +1212,8 @@ function drawAimInfo() {
     ctx.fill();
   }
 
-  // texto ângulo / força + barra
-  const p = pivot(b);
-  const bx = b.x - 60, by = b.groundY + 22;
+  // ângulo / força acima da base, para não cobrir a barra de armas
+  const bx = b.x - 60, by = b.groundY - b.h - 150;
   ctx.fillStyle = 'rgba(0,0,0,0.5)';
   roundRect(bx - 8, by - 6, 136, 52, 8);
   ctx.fill();
@@ -740,43 +1228,117 @@ function drawAimInfo() {
   ctx.fillStyle = '#fff';
   ctx.font = 'bold 11px system-ui, sans-serif';
   ctx.fillText(`Força ${Math.round(b.power * 100)}%`, bx + 4, by + 34);
-  void p;
 }
 
-function drawShell() {
-  if (state.trail.length > 1) {
-    ctx.lineCap = 'round';
-    for (let i = 1; i < state.trail.length; i++) {
-      const a = state.trail[i - 1], c = state.trail[i];
-      ctx.strokeStyle = `rgba(255, 220, 150, ${(i / state.trail.length) * 0.7})`;
-      ctx.lineWidth = 2 + (i / state.trail.length) * 4;
+function drawWeaponIcon(id, x, y, color) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.fillStyle = color;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 3;
+  if (id === 'shell') {
+    ctx.beginPath(); ctx.arc(0, 0, 9, 0, Math.PI * 2); ctx.fill();
+  } else if (id === 'heavy') {
+    ctx.beginPath(); ctx.arc(0, 2, 13, 0, Math.PI * 2); ctx.fill();
+    ctx.fillRect(-4, -15, 8, 6);
+  } else if (id === 'cluster') {
+    for (let i = 0; i < 5; i++) {
+      const a = (i / 5) * Math.PI * 2 - Math.PI / 2;
+      ctx.beginPath(); ctx.arc(Math.cos(a) * 10, Math.sin(a) * 10, 4.5, 0, Math.PI * 2); ctx.fill();
+    }
+  } else if (id === 'homing') {
+    ctx.beginPath(); ctx.moveTo(16, 0); ctx.lineTo(4, -6); ctx.lineTo(-12, -6); ctx.lineTo(-16, -11); ctx.lineTo(-16, 11); ctx.lineTo(-12, 6); ctx.lineTo(4, 6); ctx.closePath(); ctx.fill();
+  } else if (id === 'bouncer') {
+    ctx.beginPath(); ctx.arc(10, -4, 6, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(-18, -10); ctx.quadraticCurveTo(-12, 14, -6, 8); ctx.quadraticCurveTo(0, -8, 6, 2); ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawWeaponBar() {
+  const b = state.bases[state.turn];
+  if (!b || state.phase !== 'aiming') return;
+  const human = isHuman(b);
+  const rects = slotRects();
+  rects.forEach((r, i) => {
+    const w = WEAPONS[i];
+    const ammo = b.ammo[i];
+    const sel = b.weapon === i;
+    ctx.globalAlpha = !ammo ? 0.35 : human ? 1 : 0.6;
+    ctx.fillStyle = sel ? 'rgba(255, 210, 74, 0.92)' : 'rgba(0, 0, 0, 0.55)';
+    roundRect(r.x, r.y, r.w, r.h, 12);
+    ctx.fill();
+    if (sel) {
+      ctx.strokeStyle = '#fff';
+      ctx.lineWidth = 3;
+      roundRect(r.x, r.y, r.w, r.h, 12);
+      ctx.stroke();
+    }
+    const ink = sel ? '#1b1b1b' : '#fff';
+    drawWeaponIcon(w.id, r.x + 26, r.y + r.h / 2 - 2, ink);
+    ctx.fillStyle = ink;
+    ctx.textAlign = 'left';
+    ctx.font = 'bold 13px system-ui, sans-serif';
+    ctx.fillText(w.name, r.x + 46, r.y + 27, r.w - 50);
+    ctx.font = 'bold 13px system-ui, sans-serif';
+    ctx.fillText(ammo === Infinity ? '∞' : `x${ammo}`, r.x + 46, r.y + 47);
+    ctx.globalAlpha = 1;
+  });
+  const cur = WEAPONS[b.weapon];
+  ctx.fillStyle = 'rgba(255,255,255,0.9)';
+  ctx.strokeStyle = 'rgba(0,0,0,0.6)';
+  ctx.lineWidth = 4;
+  ctx.font = 'bold 15px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.strokeText(cur.desc, W / 2, rects[0].y - 10);
+  ctx.fillText(cur.desc, W / 2, rects[0].y - 10);
+}
+
+function drawShells() {
+  ctx.lineCap = 'round';
+  const topY = -view.offY / view.scale;
+  for (const s of state.shells) {
+    const tr = s.trail;
+    const homing = s.weapon.id === 'homing';
+    for (let i = 1; i < tr.length; i++) {
+      const a = tr[i - 1], c = tr[i];
+      ctx.strokeStyle = homing ? `rgba(255, 140, 80, ${(i / tr.length) * 0.8})` : `rgba(255, 220, 150, ${(i / tr.length) * 0.7})`;
+      ctx.lineWidth = 2 + (i / tr.length) * 4;
       ctx.beginPath();
       ctx.moveTo(a.x, a.y);
       ctx.lineTo(c.x, c.y);
       ctx.stroke();
     }
-  }
-  const s = state.shell;
-  if (!s) return;
-  ctx.fillStyle = '#222';
-  ctx.beginPath();
-  ctx.arc(s.x, s.y, 7, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = '#ffb347';
-  ctx.beginPath();
-  ctx.arc(s.x - 2, s.y - 2, 2.5, 0, Math.PI * 2);
-  ctx.fill();
+    const id = s.weapon.id;
+    const r = id === 'heavy' ? 11 : id === 'bomblet' ? 5 : 7;
+    if (homing) {
+      ctx.save();
+      ctx.translate(s.x, s.y);
+      ctx.rotate(Math.atan2(s.vy, s.vx));
+      ctx.fillStyle = '#ddd';
+      ctx.beginPath(); ctx.moveTo(12, 0); ctx.lineTo(2, -5); ctx.lineTo(-10, -5); ctx.lineTo(-10, 5); ctx.lineTo(2, 5); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#ff5a3c'; ctx.fillRect(-14, -7, 5, 14);
+      ctx.restore();
+    } else {
+      ctx.fillStyle = id === 'bouncer' ? '#2e7d32' : '#222';
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffb347';
+      ctx.beginPath();
+      ctx.arc(s.x - r * 0.3, s.y - r * 0.3, r * 0.35, 0, Math.PI * 2);
+      ctx.fill();
+    }
 
-  // indicador quando o projétil sai por cima da tela
-  const topY = -view.offY / view.scale;
-  if (s.y < topY) {
-    ctx.fillStyle = '#ffd24a';
-    ctx.beginPath();
-    ctx.moveTo(s.x, topY + 6);
-    ctx.lineTo(s.x - 10, topY + 24);
-    ctx.lineTo(s.x + 10, topY + 24);
-    ctx.closePath();
-    ctx.fill();
+    if (s.y < topY) {
+      ctx.fillStyle = '#ffd24a';
+      ctx.beginPath();
+      ctx.moveTo(s.x, topY + 6);
+      ctx.lineTo(s.x - 10, topY + 24);
+      ctx.lineTo(s.x + 10, topY + 24);
+      ctx.closePath();
+      ctx.fill();
+    }
   }
 }
 
@@ -789,6 +1351,9 @@ function drawParticles() {
     } else if (p.kind === 'debris') {
       ctx.fillStyle = `rgba(110, 75, 40, ${k})`;
       ctx.fillRect(p.x, p.y, p.r, p.r);
+    } else if (p.kind === 'water') {
+      ctx.fillStyle = `rgba(200, 235, 255, ${k})`;
+      ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
     } else if (p.kind === 'fire') {
       ctx.fillStyle = `rgba(255, ${120 + k * 120 | 0}, 40, ${k})`;
       ctx.beginPath(); ctx.arc(p.x, p.y, p.r * k + 2, 0, Math.PI * 2); ctx.fill();
@@ -870,16 +1435,16 @@ function drawHud() {
     ctx.fill();
   }
 
-  // faixa de turno
   if (state.banner.t > 0 && state.phase !== 'over') {
     const k = clamp(state.banner.t / 0.4, 0, 1);
     const b = state.bases[state.turn];
     ctx.globalAlpha = k;
+    ctx.font = 'bold 40px system-ui, sans-serif';
+    const tw = Math.max(400, ctx.measureText(state.banner.text).width + 60);
     ctx.fillStyle = 'rgba(0,0,0,0.5)';
-    roundRect(W / 2 - 200, 300, 400, 70, 14);
+    roundRect(W / 2 - tw / 2, 300, tw, 70, 14);
     ctx.fill();
     ctx.fillStyle = b ? b.color : '#fff';
-    ctx.font = 'bold 40px system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText(state.banner.text, W / 2, 350);
     ctx.globalAlpha = 1;
@@ -902,11 +1467,17 @@ function render() {
   drawBackground();
   if (state.bases.length) {
     drawTerrain();
+    drawDecor();
     state.bases.forEach(drawBase);
+    drawWater();
     drawAimInfo();
-    drawShell();
+    drawShells();
     drawParticles();
-    drawHud();
+    drawFlakes();
+    if (state.phase !== 'menu') {
+      drawHud();
+      drawWeaponBar();
+    }
   }
 }
 
@@ -929,6 +1500,7 @@ const overTitle = document.getElementById('overTitle');
 const overSub = document.getElementById('overSub');
 const pauseBtn = document.getElementById('pauseBtn');
 const diffBtn = document.getElementById('diffBtn');
+const mapBtn = document.getElementById('mapBtn');
 function show(el) { el.classList.remove('hidden'); }
 function hide(el) { el.classList.add('hidden'); }
 
@@ -950,6 +1522,13 @@ diffBtn.addEventListener('click', () => {
   state.difficulty = (state.difficulty + 1) % DIFFICULTIES.length;
   diffBtn.textContent = `Dificuldade: ${DIFFICULTIES[state.difficulty].name}`;
 });
+const MAP_OPTIONS = ['random', ...THEME_KEYS];
+mapBtn.addEventListener('click', () => {
+  const i = (MAP_OPTIONS.indexOf(state.mapChoice) + 1) % MAP_OPTIONS.length;
+  state.mapChoice = MAP_OPTIONS[i];
+  mapBtn.textContent = `Mapa: ${state.mapChoice === 'random' ? 'Aleatório' : THEMES[state.mapChoice].name}`;
+  if (state.mapChoice !== 'random') setupMap(); // mostra o mapa ao fundo do menu
+});
 document.getElementById('againBtn').addEventListener('click', () => newGame(state.mode));
 document.getElementById('menuBtn').addEventListener('click', () => {
   hide(overEl); show(menuEl); state.phase = 'menu';
@@ -961,10 +1540,8 @@ pauseBtn.addEventListener('click', () => {
 });
 
 // Mapa de fundo no menu
-state.bases = [makeBase(0), makeBase(1)];
-generateTerrain(state.bases);
-state.clouds = Array.from({ length: 7 }, () => ({ x: rand(-200, W + 200), y: rand(40, 260), s: rand(0.6, 1.4) }));
+setupMap();
 requestAnimationFrame(loop);
 
 // Ganchos para testes automatizados
-window.__fobwar = { state, newGame, planShot, fire, update };
+window.__fobwar = { state, newGame, planShot, fire, update, setupMap, WEAPONS, THEMES };
