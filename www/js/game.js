@@ -1522,6 +1522,16 @@ diffBtn.addEventListener('click', () => {
   state.difficulty = (state.difficulty + 1) % DIFFICULTIES.length;
   diffBtn.textContent = `Dificuldade: ${DIFFICULTIES[state.difficulty].name}`;
 });
+const musicBtn = document.getElementById('musicBtn');
+const sfxBtn = document.getElementById('sfxBtn');
+const syncAudioButtons = () => {
+  musicBtn.textContent = `Música: ${Sound.musicOn ? 'ligada' : 'desligada'}`;
+  sfxBtn.textContent = `Efeitos: ${Sound.muted ? 'desligados' : 'ligados'}`;
+};
+musicBtn.addEventListener('click', () => { Sound.setMusic(!Sound.musicOn); syncAudioButtons(); });
+sfxBtn.addEventListener('click', () => { Sound.setSfx(Sound.muted); Sound.init(); Sound.play('turn'); syncAudioButtons(); });
+syncAudioButtons();
+
 const MAP_OPTIONS = ['random', ...THEME_KEYS];
 mapBtn.addEventListener('click', () => {
   const i = (MAP_OPTIONS.indexOf(state.mapChoice) + 1) % MAP_OPTIONS.length;
