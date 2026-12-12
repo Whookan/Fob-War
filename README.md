@@ -52,6 +52,9 @@ Toque numa arma na barra de baixo para trocar (no computador, teclas 1 a 5). A m
 | Teleguiado    | 1       | Depois de meio segundo vira um míssil que persegue a base inimiga (pode bater em obstáculos) |
 | Quicante      | 2       | Quica até 3 vezes no terreno antes de explodir         |
 | Bombardeiro   | 1       | Toque para chamar o avião, que cruza o céu; toque de novo para soltar a bomba. A bomba sai com a velocidade do avião e o vento desvia a queda. Se não soltar, perde a bomba |
+| Morteiros     | 1       | Três tiros em sequência, um pouco espalhados. Cada um faz menos dano, mas juntos cobrem uma área maior |
+| Fumaça        | 1       | Não causa dano. Se cair perto do inimigo, atrapalha a mira dele por 2 turnos (a CPU erra bem mais; um jogador perde a linha de mira) |
+| Escudo        | 1       | Toque para ativar: gasta o turno e protege a sua base, absorvendo até 50 de dano por 2 turnos do inimigo |
 
 ## Mapas
 

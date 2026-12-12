@@ -60,13 +60,18 @@ const isUnlocked = (i) => i === 0 || progress.stars[i - 1] > 0;
 // ---------------------------------------------------------------------------
 // Armas
 // ---------------------------------------------------------------------------
+const SHIELD_HP = 50, SHIELD_TURNS = 2, SMOKE_TURNS = 2, SMOKE_REACH = 320;
+const BARRAGE_SPREAD = [0, -0.035, 0.035], BARRAGE_GAP = 0.32;
 const WEAPONS = [
   { id: 'shell', name: 'Granada', ammo: Infinity, radius: 46, dmg: 1, desc: 'Tiro padrão' },
   { id: 'heavy', name: 'Pesada', ammo: 1, radius: 76, dmg: 1.15, desc: 'Cratera enorme' },
   { id: 'cluster', name: 'Fragmentação', ammo: 2, radius: 30, dmg: 0.32, desc: 'Divide em 5 no ar' },
   { id: 'homing', name: 'Teleguiado', ammo: 1, radius: 40, dmg: 0.9, desc: 'Persegue o alvo' },
   { id: 'bouncer', name: 'Quicante', ammo: 2, radius: 42, dmg: 1, desc: 'Quica 3 vezes' },
+  { id: 'barrage', name: 'Morteiros', ammo: 1, radius: 34, dmg: 0.42, desc: '3 tiros em sequência, um pouco espalhados' },
   { id: 'bomber', name: 'Bombardeiro', ammo: 1, radius: 58, dmg: 1.1, desc: 'Toque para chamar o avião e toque de novo para soltar a bomba' },
+  { id: 'smoke', name: 'Fumaça', ammo: 1, radius: 0, dmg: 0, desc: 'Cai perto do inimigo e atrapalha a mira dele por 2 turnos' },
+  { id: 'shield', name: 'Escudo', ammo: 1, radius: 0, dmg: 0, desc: 'Toque para ativar: absorve até 50 de dano por 2 turnos do inimigo' },
 ];
 
 // Bombardeiro: o avião cruza a tela nessa altura e velocidade; a bomba sai
@@ -589,6 +594,8 @@ const state = {
   aiErr: null,
   windMul: 1,
   time: 0,
+  smokes: [],
+  barrage: null,
 };
 
 const T = () => THEMES[state.theme];
@@ -614,6 +621,10 @@ function makeBase(side, maxHp = MAX_HP) {
     flash: 0,
     weapon: 0,
     ammo: WEAPONS.map((w) => w.ammo),
+    shield: 0,
+    shieldTurns: 0,
+    shieldFlash: 0,
+    smoked: 0,
   };
 }
 
@@ -653,6 +664,8 @@ function newGame(mode, levelIdx = null) {
   state.shake = 0;
   state.plane?.engine?.stop();
   state.plane = null;
+  state.barrage = null;
+  state.smokes = [];
   cam.x = clampCam(state.bases[1 - state.turn].x - VW / 2); // começa mostrando o inimigo e desliza até você
   state.turnCount = 0;
   state.rain = [];
@@ -691,6 +704,12 @@ function rollWeather() {
 function nextTurn() {
   const [a, b] = state.bases;
   if (a.hp <= 0 || b.hp <= 0) return gameOver();
+  const played = state.bases[state.turn], other = state.bases[1 - state.turn];
+  if (played.smoked > 0) played.smoked--;
+  if (other.shieldTurns > 0 && --other.shieldTurns === 0) {
+    if (other.shield > 0) state.particles.push({ x: other.x, y: other.groundY - other.h - 70, vx: 0, vy: -30, life: 1.3, max: 1.3, text: 'Escudo acabou', kind: 'text', color: '#9fe3ff', size: 24 });
+    other.shield = 0;
+  }
   state.turn = 1 - state.turn;
   state.turnCount++;
   if (state.turnCount % 3 === 0 && Math.random() < 0.6) rollWeather();
@@ -748,10 +767,10 @@ function gameOver() {
 // ---------------------------------------------------------------------------
 // Física dos projéteis
 // ---------------------------------------------------------------------------
-function launch(b, weaponIdx = 0) {
+function launch(b, weaponIdx = 0, angle = b.angle, power = b.power) {
   const p = pivot(b);
-  const a = (b.angle * Math.PI) / 180;
-  const speed = b.power * MAX_SPEED;
+  const a = (angle * Math.PI) / 180;
+  const speed = power * MAX_SPEED;
   return {
     x: p.x + Math.cos(a) * BARREL * b.dir,
     y: p.y - Math.sin(a) * BARREL,
@@ -850,6 +869,11 @@ function updateShell(s) {
   }
 
   const r = step(s, windNow(), gravity);
+  if (w.id === 'smoke' && r) {
+    s.dead = true;
+    if (r !== 'out') smokeBurst(r === 'water' ? s.x : s.x, r === 'water' ? T().water : s.y, s.owner);
+    return;
+  }
   if (r === 'out') { s.dead = true; return; }
   if (r === 'water') { splash(s.x, T().water); s.dead = true; return; }
   if (r === 'hit') {
@@ -875,7 +899,11 @@ function fire(aiPlan = null) {
   const wi = b.weapon;
   if (!b.ammo[wi]) return;
   if (b.ammo[wi] !== Infinity) b.ammo[wi]--;
+  if (WEAPONS[wi].id === 'shield') return activateShield(b);
   b.shots++;
+  if (WEAPONS[wi].id === 'barrage') {
+    state.barrage = { owner: b.side, wi, next: 1, t: BARRAGE_GAP, angle: b.angle, power: b.power };
+  }
   if (WEAPONS[wi].id === 'bomber') {
     state.shells = [];
     state.plane = {
@@ -893,6 +921,10 @@ function fire(aiPlan = null) {
   }
   state.shells = [launch(b, wi)];
   state.phase = 'flying';
+  muzzle(b);
+}
+
+function muzzle(b) {
   Sound.play('fire');
   const p = pivot(b);
   const a = (b.angle * Math.PI) / 180;
@@ -912,6 +944,46 @@ function splash(x, y) {
   }
 }
 
+// Morteiros: dispara os tiros seguintes da sequência
+function updateBarrage(dt) {
+  const br = state.barrage;
+  if (!br) return;
+  br.t -= dt;
+  if (br.t > 0) return;
+  const b = state.bases[br.owner];
+  const k = BARRAGE_SPREAD[br.next];
+  state.shells.push(launch(b, br.wi, clamp(br.angle + rand(-1.5, 1.5), 1, 89), clamp(br.power + k, 0.05, 1)));
+  muzzle(b);
+  br.next++;
+  br.t = BARRAGE_GAP;
+  if (br.next >= BARRAGE_SPREAD.length) state.barrage = null;
+}
+
+function activateShield(b) {
+  b.shield = SHIELD_HP;
+  b.shieldTurns = SHIELD_TURNS;
+  b.shieldFlash = 0.6;
+  Sound.play('shield');
+  state.particles.push({ x: b.x, y: b.groundY - b.h - 80, vx: 0, vy: -30, life: 1.4, max: 1.4, text: 'Escudo ativado!', kind: 'text', color: '#9fe3ff', size: 28 });
+  state.phase = 'settling';
+  state.settleTimer = 1.1;
+}
+
+function smokeBurst(x, y, owner) {
+  Sound.play('smoke');
+  state.smokes.push({ x, y, t: 0, life: 3.5 });
+  for (let i = 0; i < 30; i++) {
+    state.particles.push({ x: x + rand(-30, 30), y: y + rand(-20, 10), vx: rand(-60, 60), vy: rand(-90, -10), life: rand(1.5, 3), max: 3, r: rand(18, 34), kind: 'smoke' });
+  }
+  const target = state.bases[1 - owner];
+  if (Math.abs(x - target.x) < SMOKE_REACH) {
+    target.smoked = SMOKE_TURNS;
+    state.particles.push({ x: target.x, y: target.groundY - target.h - 80, vx: 0, vy: -30, life: 1.6, max: 1.6, text: 'Mira atrapalhada!', kind: 'text', color: '#e6e6e6', size: 28 });
+  } else {
+    state.particles.push({ x, y: y - 40, vx: 0, vy: -30, life: 1.3, max: 1.3, text: 'Fumaça longe demais', kind: 'text', color: '#e6e6e6', size: 24 });
+  }
+}
+
 function explode(x, y, radius, dmgScale) {
   carve(x, y, radius);
   state.shake = Math.min(22, 8 + radius * 0.15);
@@ -924,11 +996,22 @@ function explode(x, y, radius, dmgScale) {
     const d = Math.hypot(x - nx, y - ny);
     const reach = radius + 24;
     if (d < reach) {
-      const dmg = Math.round((12 + 26 * (1 - d / reach)) * dmgScale);
-      b.hp = Math.max(0, b.hp - dmg);
-      b.flash = 0.5;
-      state.particles.push({ x: b.x + rand(-20, 20), y: b.groundY - b.h - 40, vx: 0, vy: -50, life: 1.3, max: 1.3, text: `-${dmg}`, kind: 'text' });
-      Sound.play('hit');
+      let dmg = Math.round((12 + 26 * (1 - d / reach)) * dmgScale);
+      if (b.shield > 0) {
+        const absorbed = Math.min(b.shield, dmg);
+        b.shield -= absorbed;
+        dmg -= absorbed;
+        b.shieldFlash = 0.5;
+        Sound.play('shieldhit');
+        state.particles.push({ x: b.x + rand(-20, 20), y: b.groundY - b.h - 64, vx: 0, vy: -50, life: 1.3, max: 1.3, text: `Escudo -${absorbed}`, kind: 'text', color: '#9fe3ff', size: 26 });
+        if (b.shield <= 0) { b.shieldTurns = 0; }
+      }
+      if (dmg > 0) {
+        b.hp = Math.max(0, b.hp - dmg);
+        b.flash = 0.5;
+        state.particles.push({ x: b.x + rand(-20, 20), y: b.groundY - b.h - 40, vx: 0, vy: -50, life: 1.3, max: 1.3, text: `-${dmg}`, kind: 'text' });
+        Sound.play('hit');
+      }
     }
   }
 
@@ -1010,7 +1093,7 @@ function planShot(me, target) {
     }
   }
   const base = state.aiErr || DIFFICULTIES[state.difficulty];
-  const fogK = state.weather === 'neblina' ? 1.7 : state.weather === 'rajadas' ? 1.3 : 1;
+  const fogK = (state.weather === 'neblina' ? 1.7 : state.weather === 'rajadas' ? 1.3 : 1) * (me.smoked > 0 ? 2.6 : 1);
   const diff = { powerErr: base.powerErr * fogK, angleErr: base.angleErr * fogK };
 
   // Escolha de arma: teleguiado quando não acha um tiro limpo,
@@ -1032,6 +1115,18 @@ function planShot(me, target) {
     }
   }
 
+  if (weapon === 0 && best.score < 70 && has('barrage') && Math.random() < 0.35) weapon = idx('barrage');
+  // Fumaça: atrapalha o jogador quando ainda há partida pela frente
+  if (has('smoke') && !target.smoked && state.turnCount >= 2 && best.score < 160 && Math.random() < 0.25) {
+    weapon = idx('smoke');
+    dropX = null;
+  }
+  // Escudo: quando a vida está baixa
+  if (has('shield') && me.shield <= 0 && me.hp < me.maxHp * 0.55 && Math.random() < 0.6) {
+    weapon = idx('shield');
+    dropX = null;
+  }
+
   return {
     weapon,
     dropX,
@@ -1043,7 +1138,7 @@ function planShot(me, target) {
 // ---------------------------------------------------------------------------
 // Barra de armas (desenhada no canvas, tocável)
 // ---------------------------------------------------------------------------
-const SLOT_W = 142, SLOT_H = 66, SLOT_GAP = 8;
+const SLOT_W = 110, SLOT_H = 66, SLOT_GAP = 6;
 function slotRects() {
   const total = WEAPONS.length * SLOT_W + (WEAPONS.length - 1) * SLOT_GAP;
   const bottom = Math.min(H, H + view.offY / view.scale) - 12;
@@ -1078,7 +1173,7 @@ canvas.addEventListener('pointerdown', (e) => {
     if (b.ammo[slot] > 0) { b.weapon = slot; Sound.play('turn'); }
     return;
   }
-  if (WEAPONS[b.weapon].id === 'bomber') {
+  if (WEAPONS[b.weapon].id === 'bomber' || WEAPONS[b.weapon].id === 'shield') {
     fire();
     return;
   }
@@ -1116,7 +1211,7 @@ canvas.addEventListener('pointercancel', (e) => {
   if (state.drag && state.drag.id === e.pointerId) state.drag = null;
 });
 
-// teclado (útil no computador): 1-5 escolhem a arma
+// teclado (útil no computador): 1-9 escolhem a arma
 window.addEventListener('keydown', (e) => {
   const b = currentHuman();
   const n = parseInt(e.key, 10);
@@ -1149,6 +1244,7 @@ function update(dt) {
   for (const b of state.bases) {
     b.shownHp += (b.hp - b.shownHp) * Math.min(1, dt * 5);
     if (b.flash > 0) b.flash -= dt;
+    if (b.shieldFlash > 0) b.shieldFlash -= dt;
   }
 
   if (state.phase === 'aiming' && state.ai) {
@@ -1179,6 +1275,7 @@ function update(dt) {
         if (!pl.dropped) state.particles.push({ x: cam.x + VW / 2, y: 420, vx: 0, vy: -20, life: 1.6, max: 1.6, text: 'Bomba não lançada!', kind: 'text' });
       }
     }
+    updateBarrage(dt);
     let steps = Math.round(dt / DT);
     while (steps-- > 0) {
       for (const s of state.shells.slice()) if (!s.dead) updateShell(s);
@@ -1189,7 +1286,7 @@ function update(dt) {
       if (s.trail.length > 40) s.trail.shift();
     }
     state.shells = state.shells.filter((s) => !s.dead);
-    if (!state.shells.length && !state.plane) {
+    if (!state.shells.length && !state.plane && !state.barrage) {
       state.phase = 'settling';
       state.settleTimer = 1.0;
     }
@@ -1209,6 +1306,8 @@ function update(dt) {
     if (p.kind === 'fire') { p.vx *= 0.9; p.vy *= 0.9; }
   }
   state.particles = state.particles.filter((p) => p.life > 0);
+  for (const sm of state.smokes) { sm.t += dt; sm.x += state.wind * 25 * dt; }
+  state.smokes = state.smokes.filter((sm) => sm.t < sm.life);
 }
 
 function updateWeather(dt) {
@@ -1465,6 +1564,9 @@ function drawBase(b) {
   ctx.closePath();
   ctx.fill();
 
+  if (b.shield > 0) drawShield(b);
+  if (b.smoked > 0) drawSmokeCloud(b.x, top - 20, 1, state.time + b.side * 3);
+
   if (b.hp < 40 && Math.random() < 0.15) {
     state.particles.push({ x: b.x + rand(-30, 30), y: top, vx: rand(-10, 10), vy: rand(-50, -30), life: 1.2, max: 1.2, r: rand(6, 12), kind: 'smoke' });
   }
@@ -1485,8 +1587,12 @@ function drawAimInfo() {
   const b = state.bases[state.turn];
   if (state.phase !== 'aiming' || !b) return;
   const human = isHuman(b);
-  if (human && WEAPONS[b.weapon].id === 'bomber') return; // avião não usa mira do canhão
+  if (human && (WEAPONS[b.weapon].id === 'bomber' || WEAPONS[b.weapon].id === 'shield')) return; // avião e escudo não usam a mira
 
+  if (human && b.smoked > 0) {
+    state.hintText = 'Fumaça! Sem linha de mira neste turno';
+    return;
+  }
   if (human) {
     const s = launch(b);
     ctx.fillStyle = 'rgba(255,255,255,0.85)';
@@ -1524,7 +1630,7 @@ function drawDragLine() {
 function drawAngleBox() {
   const b = state.bases[state.turn];
   if (state.phase !== 'aiming' || !b) return;
-  if (isHuman(b) && WEAPONS[b.weapon].id === 'bomber') return;
+  if (isHuman(b) && (WEAPONS[b.weapon].id === 'bomber' || WEAPONS[b.weapon].id === 'shield')) return;
   // ângulo / força acima da base, para não cobrir a barra de armas
   const bx = b.x - 60, by = b.groundY - b.h - 150;
   ctx.fillStyle = 'rgba(0,0,0,0.5)';
@@ -1565,6 +1671,12 @@ function drawWeaponIcon(id, x, y, color) {
     ctx.beginPath(); ctx.ellipse(0, 0, 16, 5, 0, 0, Math.PI * 2); ctx.fill();
     ctx.fillRect(-4, -12, 7, 24);
     ctx.fillRect(-15, -8, 4, 9);
+  } else if (id === 'barrage') {
+    for (let i = 0; i < 3; i++) { ctx.beginPath(); ctx.arc(-10 + i * 10, 6 - i * 7, 5, 0, Math.PI * 2); ctx.fill(); }
+  } else if (id === 'smoke') {
+    ctx.beginPath(); ctx.arc(-6, 3, 8, 0, Math.PI * 2); ctx.arc(5, -2, 9, 0, Math.PI * 2); ctx.arc(9, 7, 6, 0, Math.PI * 2); ctx.fill();
+  } else if (id === 'shield') {
+    ctx.beginPath(); ctx.moveTo(0, -13); ctx.lineTo(11, -8); ctx.quadraticCurveTo(11, 8, 0, 14); ctx.quadraticCurveTo(-11, 8, -11, -8); ctx.closePath(); ctx.fill();
   } else if (id === 'bouncer') {
     ctx.beginPath(); ctx.arc(10, -4, 6, 0, Math.PI * 2); ctx.fill();
     ctx.beginPath(); ctx.moveTo(-18, -10); ctx.quadraticCurveTo(-12, 14, -6, 8); ctx.quadraticCurveTo(0, -8, 6, 2); ctx.stroke();
@@ -1592,13 +1704,14 @@ function drawWeaponBar() {
       ctx.stroke();
     }
     const ink = sel ? '#1b1b1b' : '#fff';
-    drawWeaponIcon(w.id, r.x + 26, r.y + r.h / 2 - 2, ink);
+    drawWeaponIcon(w.id, r.x + r.w / 2, r.y + 22, ink);
     ctx.fillStyle = ink;
-    ctx.textAlign = 'left';
+    ctx.textAlign = 'center';
     ctx.font = 'bold 13px system-ui, sans-serif';
-    ctx.fillText(w.name, r.x + 46, r.y + 27, r.w - 50);
-    ctx.font = 'bold 13px system-ui, sans-serif';
-    ctx.fillText(ammo === Infinity ? '∞' : `x${ammo}`, r.x + 46, r.y + 47);
+    ctx.fillText(w.name, r.x + r.w / 2, r.y + 54, r.w - 8);
+    ctx.textAlign = 'right';
+    ctx.font = 'bold 12px system-ui, sans-serif';
+    ctx.fillText(ammo === Infinity ? '∞' : `x${ammo}`, r.x + r.w - 8, r.y + 17);
     ctx.globalAlpha = 1;
   });
   const cur = WEAPONS[b.weapon];
@@ -1618,6 +1731,9 @@ function drawPlane() {
     // dica quando o bombardeiro está selecionado
     if (state.phase === 'aiming' && b && isHuman(b) && WEAPONS[b.weapon].id === 'bomber') {
       state.hintText = 'Toque na tela para chamar o bombardeiro';
+    }
+    if (state.phase === 'aiming' && b && isHuman(b) && WEAPONS[b.weapon].id === 'shield') {
+      state.hintText = b.shield > 0 ? 'Toque para renovar o escudo' : 'Toque na tela para ativar o escudo';
     }
     return;
   }
@@ -1646,6 +1762,55 @@ function drawPlane() {
   ctx.fillRect(58, -spin, 4, spin * 2);
   ctx.restore();
   if (!pl.dropped && pl.dropX === null && isHuman(owner)) state.hintText = 'Toque para soltar a bomba!';
+}
+
+function drawShield(b) {
+  const cx = b.x, cy = b.groundY, r = 92;
+  const k = b.shield / SHIELD_HP;
+  const pulse = 0.5 + 0.5 * Math.sin(state.time * 3);
+  const flash = Math.max(0, b.shieldFlash) * 1.4;
+  const g = ctx.createRadialGradient(cx, cy, r * 0.55, cx, cy, r);
+  g.addColorStop(0, 'rgba(120, 210, 255, 0)');
+  g.addColorStop(1, `rgba(140, 220, 255, ${0.18 + 0.12 * k + flash * 0.4})`);
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, Math.PI, 0);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = `rgba(190, 240, 255, ${0.45 + 0.3 * pulse * k + flash})`;
+  ctx.lineWidth = 2 + 2 * k;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, Math.PI, 0);
+  ctx.stroke();
+  // hexágonos sutis
+  ctx.strokeStyle = `rgba(190, 240, 255, ${0.12 + 0.1 * pulse})`;
+  ctx.lineWidth = 1;
+  for (let i = 1; i < 6; i++) {
+    const a = Math.PI + (i / 6) * Math.PI;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r);
+    ctx.stroke();
+  }
+  ctx.beginPath(); ctx.arc(cx, cy, r * 0.6, Math.PI, 0); ctx.stroke();
+}
+
+function drawSmokeCloud(x, y, alpha, seed) {
+  for (let i = 0; i < 9; i++) {
+    const a = seed * 0.7 + i * 1.9;
+    const px = x + Math.sin(a) * 60 + Math.sin(state.time * 0.8 + i) * 10;
+    const py = y + Math.cos(a * 1.3) * 22 + Math.cos(state.time * 0.6 + i) * 6;
+    const r = 30 + (i % 3) * 12;
+    ctx.fillStyle = `rgba(${200 - i * 6}, ${200 - i * 6}, ${205 - i * 6}, ${0.55 * alpha})`;
+    ctx.beginPath(); ctx.arc(px, py, r, 0, Math.PI * 2); ctx.fill();
+  }
+}
+
+function drawSmokes() {
+  for (const sm of state.smokes) {
+    const k = sm.t < 0.4 ? sm.t / 0.4 : 1 - (sm.t - 0.4) / (sm.life - 0.4);
+    drawSmokeCloud(sm.x, sm.y - 30, Math.max(0, k), sm.x * 0.01);
+  }
 }
 
 function drawHints() {
@@ -1754,13 +1919,15 @@ function drawParticles() {
       ctx.fillStyle = `rgba(255, 240, 200, ${k * 0.8})`;
       ctx.beginPath(); ctx.arc(p.x, p.y, p.r * (1.2 - k * 0.4), 0, Math.PI * 2); ctx.fill();
     } else if (p.kind === 'text') {
-      ctx.fillStyle = `rgba(255, 80, 60, ${k})`;
-      ctx.strokeStyle = `rgba(0,0,0,${k})`;
+      ctx.globalAlpha = k;
+      ctx.fillStyle = p.color || '#ff503c';
+      ctx.strokeStyle = '#000';
       ctx.lineWidth = 4;
-      ctx.font = 'bold 34px system-ui, sans-serif';
+      ctx.font = `bold ${p.size || 34}px system-ui, sans-serif`;
       ctx.textAlign = 'center';
       ctx.strokeText(p.text, p.x, p.y);
       ctx.fillText(p.text, p.x, p.y);
+      ctx.globalAlpha = 1;
     }
   }
 }
@@ -1798,6 +1965,17 @@ function drawHud() {
     ctx.font = 'bold 13px system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText(`${Math.ceil(b.hp)} / ${b.maxHp}`, x + w / 2, topY + 34);
+    // status: escudo e fumaça
+    const tags = [];
+    if (b.shield > 0) tags.push({ t: `Escudo ${Math.ceil(b.shield)}`, c: '#9fe3ff' });
+    if (b.smoked > 0) tags.push({ t: 'Fumaça', c: '#dddddd' });
+    ctx.font = 'bold 14px system-ui, sans-serif';
+    ctx.textAlign = b.side === 0 ? 'right' : 'left';
+    tags.forEach((tg, i) => {
+      ctx.fillStyle = tg.c;
+      const tx = b.side === 0 ? x + w : x;
+      ctx.fillText(tg.t, b.side === 0 ? tx - i * 92 : tx + i * 80, topY + 14);
+    });
   });
 
   // vento
@@ -1901,6 +2079,7 @@ function render() {
     drawPlane();
     drawShells();
     drawParticles();
+    drawSmokes();
     drawFlakes();
     drawFog();
     screenT();
