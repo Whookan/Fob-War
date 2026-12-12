@@ -172,6 +172,19 @@ export const Sound = {
     this._tone(t + 0.15, 'sine', 50, 25, 1.5, 0.5);
   },
 
+  _shield(t) {
+    this._tone(t, 'sine', 300, 900, 0.5, 0.25);
+    this._tone(t + 0.05, 'triangle', 450, 1350, 0.45, 0.12);
+  },
+
+  _shieldhit(t) {
+    this._tone(t, 'sine', 1200, 700, 0.25, 0.2);
+  },
+
+  _smoke(t) {
+    this._noiseBurst(t, 0.9, 1400, 300, 0.35);
+  },
+
   _bombfall(t) {
     this._tone(t, 'sine', 1800, 500, 1.6, 0.12);
   },
