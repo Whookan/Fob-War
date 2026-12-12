@@ -82,3 +82,35 @@ button.secondary { background: #cfd8e3; box-shadow: 0 4px 0 #6b7b8f; }
 
 .row { display: flex; gap: 10px; }
 .row button { flex: 1; font-size: clamp(13px, 2.8vh, 16px); }
+
+.row button { padding-inline: 8px; }
+
+.stars { margin: 0; font-size: clamp(34px, 9vh, 60px); color: #ffd24a; letter-spacing: 6px; text-shadow: 0 3px 0 #a5560f; }
+
+.levels-head { display: flex; align-items: center; gap: 16px; width: min(900px, 96vw); margin-bottom: 10px; }
+.levels-head h2 { flex: 1; font-size: clamp(24px, 6vh, 40px); }
+.star-total { font-weight: 800; color: #ffd24a; font-size: clamp(16px, 4vh, 22px); }
+button.small { padding: 8px 14px; font-size: 15px; }
+
+.level-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+  width: min(900px, 96vw);
+}
+.level {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 8px 6px;
+  min-height: 44px;
+  background: #ffd24a;
+  font-size: 13px;
+}
+.level .num { font-size: clamp(20px, 5vh, 30px); font-weight: 900; line-height: 1.1; }
+.level .lname { font-size: clamp(11px, 2.6vh, 14px); line-height: 1.15; }
+.level .lmap { font-size: 11px; font-weight: 600; opacity: 0.7; }
+.level .lstars { color: #a5560f; letter-spacing: 2px; font-size: clamp(13px, 3vh, 17px); }
+.level.locked { background: #5b6472; color: #c9d1dc; box-shadow: 0 4px 0 #353b45; cursor: default; }
+.level.locked .lstars { color: #c9d1dc; opacity: 0.5; }

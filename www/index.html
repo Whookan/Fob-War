@@ -17,10 +17,15 @@
     <h1>FOB WAR</h1>
     <p class="sub">Destrua a base inimiga antes que ela destrua a sua.</p>
     <div class="buttons">
-      <button data-mode="cpu">1 Jogador (contra CPU)</button>
-      <button data-mode="pvp">2 Jogadores (mesmo celular)</button>
-      <button id="mapBtn" class="secondary">Mapa: Aleatório</button>
-      <button id="diffBtn" class="secondary">Dificuldade: Normal</button>
+      <button id="campaignBtn">Campanha</button>
+      <div class="row">
+        <button data-mode="cpu">Partida rápida</button>
+        <button data-mode="pvp">2 Jogadores</button>
+      </div>
+      <div class="row">
+        <button id="mapBtn" class="secondary">Mapa: Aleatório</button>
+        <button id="diffBtn" class="secondary">Dificuldade: Normal</button>
+      </div>
       <div class="row">
         <button id="musicBtn" class="secondary">Música: ligada</button>
         <button id="sfxBtn" class="secondary">Efeitos: ligados</button>
@@ -31,11 +36,22 @@
 
   <div id="over" class="overlay hidden">
     <h2 id="overTitle">Vitória!</h2>
+    <p id="overStars" class="stars"></p>
     <p id="overSub" class="sub"></p>
     <div class="buttons">
+      <button id="nextBtn" class="hidden">Próxima fase</button>
       <button id="againBtn">Jogar de novo</button>
       <button id="menuBtn" class="secondary">Menu</button>
     </div>
+  </div>
+
+  <div id="levels" class="overlay hidden">
+    <div class="levels-head">
+      <button id="levelsBack" class="secondary small">‹ Voltar</button>
+      <h2>Campanha</h2>
+      <span id="starTotal" class="star-total"></span>
+    </div>
+    <div id="levelGrid" class="level-grid"></div>
   </div>
 
   <div id="rotate" class="overlay">
