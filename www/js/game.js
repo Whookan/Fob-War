@@ -3,10 +3,10 @@ import { Sound } from './audio.js';
 // ---------------------------------------------------------------------------
 // Constantes do mundo (coordenadas virtuais; a tela é escalada para caber)
 // ---------------------------------------------------------------------------
-const W = 1600;
+const W = 2600;               // largura do mapa (a câmera mostra só uma parte)
 const H = 900;
 const GRAVITY = 520;          // px/s²
-const MAX_SPEED = 1050;       // px/s com força 100%
+const MAX_SPEED = 1150;       // px/s com força 100%
 const WIND_ACC = 140;         // px/s² com vento máximo
 const DT = 1 / 240;           // passo da física
 const MAX_HP = 100;
@@ -72,7 +72,7 @@ const WEAPONS = [
 // Bombardeiro: o avião cruza a tela nessa altura e velocidade; a bomba sai
 // com a velocidade do avião e depois sofre gravidade e vento.
 const PLANE_Y = 200;
-const PLANE_SPEED = 330;
+const PLANE_SPEED = 420;
 const BOMB = { id: 'bomb', name: 'Bomba', radius: 58, dmg: 1.1 };
 
 // ---------------------------------------------------------------------------
@@ -136,11 +136,24 @@ const THEMES = {
 const THEME_KEYS = Object.keys(THEMES);
 
 // ---------------------------------------------------------------------------
+// Clima: muda durante a partida (a cada 3 turnos pode mudar)
+// ---------------------------------------------------------------------------
+const WEATHERS = {
+  limpo: { name: 'Céu limpo', desc: 'Condições normais' },
+  rajadas: { name: 'Rajadas de vento', desc: 'O vento oscila enquanto o tiro voa' },
+  tempestade: { name: 'Tempestade', desc: 'Chuva, raios e vento mais forte' },
+  neblina: { name: 'Neblina', desc: 'Não dá para ver longe' },
+};
+const FOG_CLEAR = 750; // distância da sua base que a neblina deixa ver
+
+// ---------------------------------------------------------------------------
 // Canvas e escala
 // ---------------------------------------------------------------------------
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
 const view = { dpr: 1, cw: 0, ch: 0, scale: 1, offX: 0, offY: 0 };
+let VW = 1600;                 // largura visível (coordenadas do mundo)
+const cam = { x: 0 };
 
 function resize() {
   view.dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -150,14 +163,44 @@ function resize() {
   canvas.height = Math.round(view.ch * view.dpr);
   canvas.style.width = view.cw + 'px';
   canvas.style.height = view.ch + 'px';
-  view.scale = Math.min(view.cw / W, view.ch / H);
-  view.offX = (view.cw - W * view.scale) / 2;
+  // a altura do mundo sempre cabe na tela; a largura visível depende do aparelho
+  view.scale = view.ch / H;
+  VW = view.cw / view.scale;
+  if (VW < 1100) { // tela muito estreita: reduz para caber pelo menos 1100 de largura
+    view.scale = view.cw / 1100;
+    VW = 1100;
+  }
+  view.offX = 0;
   view.offY = (view.ch - H * view.scale) / 2;
 }
 window.addEventListener('resize', resize);
 resize();
 
-const toWorld = (cx, cy) => ({ x: (cx - view.offX) / view.scale, y: (cy - view.offY) / view.scale });
+const toView = (cx, cy) => ({ x: (cx - view.offX) / view.scale, y: (cy - view.offY) / view.scale });
+
+function clampCam(x) {
+  if (VW >= W) return (W - VW) / 2;
+  return clamp(x, 0, W - VW);
+}
+
+// Para onde a câmera quer olhar agora
+function cameraTarget() {
+  const b = state.bases[state.turn];
+  if (state.phase === 'flying') {
+    const s = state.shells[0];
+    if (s) return s.x + clamp(s.vx * 0.35, -VW * 0.25, VW * 0.25) - VW / 2;
+    if (state.plane) return state.plane.x + state.plane.dir * VW * 0.2 - VW / 2;
+  }
+  if (state.phase === 'settling' || state.phase === 'over') return cam.x;
+  if (!b) return cam.x;
+  return b.dir > 0 ? b.x - VW * 0.18 : b.x - VW * 0.82;
+}
+
+function updateCamera(dt) {
+  const k = state.phase === 'flying' ? 4 : 2.2;
+  const t = clampCam(cameraTarget());
+  cam.x = clampCam(cam.x + (t - cam.x) * Math.min(1, dt * k));
+}
 
 // ---------------------------------------------------------------------------
 // Utilidades
@@ -261,20 +304,22 @@ const GENERATORS = {
     const peakX = W / 2 + rand(-90, 90), peakH = rand(260, 400), peakW = rand(150, 230);
     const h = groundFrom((x) => {
       const d = (x - peakX) / peakW;
-      return 720 + Math.sin(x * 0.0045 + s1) * 28 + Math.sin(x * 0.013 + s2) * 12 - peakH * Math.exp(-d * d * 1.6) + Math.sin(x * 0.05 + s1) * 4;
+      const side = (x - peakX) / 700;
+      return 720 + Math.sin(x * 0.0045 + s1) * 28 + Math.sin(x * 0.013 + s2) * 12 - peakH * Math.exp(-d * d * 1.6)
+        - 90 * Math.exp(-((side - 1) ** 2) * 18) - 70 * Math.exp(-((side + 1) ** 2) * 18) + Math.sin(x * 0.05 + s1) * 4;
     }, bases);
     if (Math.random() < 0.65) {
       const pw = rand(26, 40), ph = rand(70, 150);
       fillRect(peakX - pw / 2, h[peakX | 0] - ph, pw, ph + 30, STEEL);
     }
-    const islands = Math.random() < 0.5 ? 2 : 3;
+    const islands = 3 + ((Math.random() * 2) | 0);
     for (let i = 0; i < islands; i++) {
       const side = i % 2 === 0 ? -1 : 1;
-      const cx = peakX + side * rand(180, 330), cy = rand(230, 430);
+      const cx = peakX + side * rand(200, 720), cy = rand(230, 450);
       fillEllipse(cx, cy, rand(55, 95), rand(22, 36), DIRT);
       if (Math.random() < 0.35) fillRect(cx - 40, cy - 6, 80, 12, STEEL);
     }
-    for (let i = 0; i < 10; i++) {
+    for (let i = 0; i < 18; i++) {
       const x = rand(60, W - 60);
       if (bases.some((b) => Math.abs(b.x - x) < 110)) continue;
       decor.push({ kind: 'tree', x, y: h[x | 0], s: rand(0.7, 1.2) });
@@ -292,7 +337,7 @@ const GENERATORS = {
     fillEllipse(mx + rand(-30, 30), top + 4, mw * 0.4, 14, DIRT, 0.05);
     // arco de pedra de um dos lados
     const side = Math.random() < 0.5 ? -1 : 1;
-    const ax = mx + side * rand(250, 330), ar = rand(70, 95), ay = h[ax | 0] + 10;
+    const ax = mx + side * rand(330, 620), ar = rand(70, 95), ay = h[ax | 0] + 10;
     for (let y = Math.max(0, ay - ar - 30); y < ay; y++) {
       for (let x = ax - ar - 30; x < ax + ar + 30; x++) {
         const d = Math.hypot(x - ax, y - ay);
@@ -301,11 +346,11 @@ const GENERATORS = {
     }
     // pirâmide de pedra do outro lado (às vezes)
     if (Math.random() < 0.6) {
-      const px = mx - side * rand(240, 320), pb = h[px | 0] + 20, ph = rand(110, 170);
+      const px = mx - side * rand(300, 600), pb = h[px | 0] + 20, ph = rand(110, 170);
       fillPoly([[px - ph, pb], [px, pb - ph], [px + ph, pb]], ROCK);
       if (Math.random() < 0.5) fillRect(px - 8, pb - ph - 4, 16, 18, STEEL);
     }
-    for (let i = 0; i < 8; i++) {
+    for (let i = 0; i < 14; i++) {
       const x = rand(60, W - 60);
       if (bases.some((b) => Math.abs(b.x - x) < 110) || Math.abs(x - mx) < mw) continue;
       decor.push({ kind: 'cactus', x, y: h[x | 0], s: rand(0.7, 1.2) });
@@ -329,11 +374,11 @@ const GENERATORS = {
     }
     // blocos de gelo flutuantes
     for (let i = 0; i < 2; i++) {
-      const cx = peakX + (i ? 1 : -1) * rand(200, 320), cy = rand(260, 420);
+      const cx = peakX + (i ? 1 : -1) * rand(240, 620), cy = rand(260, 420);
       fillPoly([[cx - 60, cy], [cx - 40, cy - 26], [cx + 50, cy - 22], [cx + 64, cy + 4], [cx + 20, cy + 30], [cx - 30, cy + 26]], ROCK);
       fillEllipse(cx, cy - 26, 52, 8, DIRT, 0.05);
     }
-    for (let i = 0; i < 9; i++) {
+    for (let i = 0; i < 16; i++) {
       const x = rand(60, W - 60);
       if (bases.some((b) => Math.abs(b.x - x) < 110) || Math.abs(x - peakX) < peakW * 1.4) continue;
       decor.push({ kind: 'pine', x, y: h[x | 0], s: rand(0.7, 1.2) });
@@ -367,7 +412,7 @@ const GENERATORS = {
       const cx = W / 2 + rand(-200, 200);
       fillRect(cx - 70, rand(220, 320), 140, 12, STEEL);
     }
-    for (let i = 0; i < 7; i++) {
+    for (let i = 0; i < 12; i++) {
       const xx = rand(60, W - 60);
       if (bases.some((b) => Math.abs(b.x - xx) < 110) || solidAt(xx, h[xx | 0] - 6)) continue;
       decor.push({ kind: 'lamp', x: xx, y: h[xx | 0], s: 1 });
@@ -376,7 +421,7 @@ const GENERATORS = {
 
   ilhas(bases) {
     const s1 = rand(0, 100);
-    const islets = [W / 2 + rand(-260, -160), W / 2 + rand(160, 260)];
+    const islets = [W / 2 + rand(-650, -500), W / 2 + rand(-300, -180), W / 2 + rand(180, 300), W / 2 + rand(500, 650)];
     groundFrom((x) => {
       let y = 865 + Math.sin(x * 0.01 + s1) * 10;
       for (const ix of islets) {
@@ -391,6 +436,7 @@ const GENERATORS = {
     if (Math.random() < 0.5) fillRect(sx - 6, stop - 70, 12, 80, STEEL);
     // ilha flutuante
     fillEllipse(W / 2 + rand(-120, 120), rand(200, 280), rand(60, 90), 24, DIRT);
+    fillEllipse(W / 2 + (Math.random() < 0.5 ? -1 : 1) * rand(380, 520), rand(300, 380), rand(50, 70), 20, DIRT);
     for (const ix of islets) decor.push({ kind: 'palm', x: ix + rand(-20, 20), y: 0, s: rand(0.8, 1.1), snap: true });
     for (const b of bases) decor.push({ kind: 'palm', x: b.x - b.dir * rand(110, 150), y: 0, s: rand(0.8, 1.1), snap: true });
   },
@@ -534,6 +580,11 @@ const state = {
   drag: null,
   ai: null,
   level: null,      // índice da fase da campanha, ou null
+  weather: 'limpo',
+  weatherBanner: null,
+  turnCount: 0,
+  rain: [],
+  lightning: 0,
   plane: null,
   aiErr: null,
   windMul: 1,
@@ -582,8 +633,9 @@ function setupMap(level = null) {
   }
   if (state.theme === 'ilhas') state.bases.forEach((b) => { b.groundY = 700 + rand(-15, 10); });
   generateTerrain(state.bases, state.theme);
-  state.clouds = Array.from({ length: 7 }, () => ({ x: rand(-200, W + 200), y: rand(40, 260), s: rand(0.6, 1.4) }));
-  state.flakes = T().snow ? Array.from({ length: 140 }, () => ({ x: rand(-100, W + 100), y: rand(-50, H), s: rand(0.5, 1.5) })) : [];
+  state.clouds = Array.from({ length: 11 }, () => ({ x: rand(-200, W + 200), y: rand(40, 260), s: rand(0.6, 1.4) }));
+  cam.x = clampCam(W / 2 - VW / 2);
+  state.flakes = T().snow ? Array.from({ length: 220 }, () => ({ x: rand(-100, W + 100), y: rand(-50, H), s: rand(0.5, 1.5) })) : [];
 }
 
 function newGame(mode, levelIdx = null) {
@@ -601,6 +653,11 @@ function newGame(mode, levelIdx = null) {
   state.shake = 0;
   state.plane?.engine?.stop();
   state.plane = null;
+  cam.x = clampCam(state.bases[1 - state.turn].x - VW / 2); // começa mostrando o inimigo e desliza até você
+  state.turnCount = 0;
+  state.rain = [];
+  state.lightning = 0;
+  setWeather(Math.random() < 0.7 ? 'limpo' : pick(['rajadas', 'tempestade', 'neblina']), false);
   hide(menuEl); hide(overEl); hide(levelsEl); show(pauseBtn);
   startTurn(true);
 }
@@ -621,11 +678,23 @@ function startTurn(first = false) {
   }
 }
 
+function setWeather(kind, announce = true) {
+  state.weather = kind;
+  if (announce) state.weatherBanner = { text: `Clima: ${WEATHERS[kind].name}`, sub: WEATHERS[kind].desc, t: 2.6 };
+}
+
+function rollWeather() {
+  const opts = ['limpo', 'limpo', 'rajadas', 'tempestade', 'neblina'].filter((k) => k !== state.weather);
+  setWeather(pick(opts));
+}
+
 function nextTurn() {
   const [a, b] = state.bases;
   if (a.hp <= 0 || b.hp <= 0) return gameOver();
   state.turn = 1 - state.turn;
-  const maxW = T().wind * state.windMul;
+  state.turnCount++;
+  if (state.turnCount % 3 === 0 && Math.random() < 0.6) rollWeather();
+  const maxW = T().wind * state.windMul * (state.weather === 'tempestade' ? 1.6 : 1);
   state.wind = clamp(state.wind + rand(-0.45, 0.45), -maxW, maxW);
   if (Math.random() < 0.15) state.wind = rand(-maxW, maxW);
   startTurn();
@@ -724,6 +793,12 @@ function step(s, wind, gravity = true) {
   return null;
 }
 
+// Vento de agora (nas rajadas ele oscila durante o voo)
+function windNow() {
+  if (state.weather !== 'rajadas') return state.wind;
+  return clamp(state.wind + Math.sin(state.time * 1.4) * 0.55 + Math.sin(state.time * 3.1) * 0.15, -1.6, 1.6);
+}
+
 // Normal aproximada da superfície (aponta para fora do terreno)
 function surfaceNormal(x, y) {
   let nx = 0, ny = 0;
@@ -774,7 +849,7 @@ function updateShell(s) {
     return;
   }
 
-  const r = step(s, state.wind, gravity);
+  const r = step(s, windNow(), gravity);
   if (r === 'out') { s.dead = true; return; }
   if (r === 'water') { splash(s.x, T().water); s.dead = true; return; }
   if (r === 'hit') {
@@ -934,7 +1009,9 @@ function planShot(me, target) {
       if (score < best.score) best = { angle: a, power: p, score };
     }
   }
-  const diff = state.aiErr || DIFFICULTIES[state.difficulty];
+  const base = state.aiErr || DIFFICULTIES[state.difficulty];
+  const fogK = state.weather === 'neblina' ? 1.7 : state.weather === 'rajadas' ? 1.3 : 1;
+  const diff = { powerErr: base.powerErr * fogK, angleErr: base.angleErr * fogK };
 
   // Escolha de arma: teleguiado quando não acha um tiro limpo,
   // pesada/fragmentação quando o tiro é bom; às vezes guarda munição.
@@ -970,7 +1047,7 @@ const SLOT_W = 142, SLOT_H = 66, SLOT_GAP = 8;
 function slotRects() {
   const total = WEAPONS.length * SLOT_W + (WEAPONS.length - 1) * SLOT_GAP;
   const bottom = Math.min(H, H + view.offY / view.scale) - 12;
-  const x0 = W / 2 - total / 2;
+  const x0 = VW / 2 - total / 2;
   return WEAPONS.map((_, i) => ({ x: x0 + i * (SLOT_W + SLOT_GAP), y: bottom - SLOT_H, w: SLOT_W, h: SLOT_H }));
 }
 
@@ -995,7 +1072,7 @@ canvas.addEventListener('pointerdown', (e) => {
   }
   const b = currentHuman();
   if (!b) return;
-  const p = toWorld(e.clientX, e.clientY);
+  const p = toView(e.clientX, e.clientY);
   const slot = slotAt(p);
   if (slot >= 0) {
     if (b.ammo[slot] > 0) { b.weapon = slot; Sound.play('turn'); }
@@ -1014,7 +1091,7 @@ canvas.addEventListener('pointermove', (e) => {
   if (!dr || dr.id !== e.pointerId) return;
   const b = currentHuman();
   if (!b) return;
-  const p = toWorld(e.clientX, e.clientY);
+  const p = toView(e.clientX, e.clientY);
   dr.x = p.x; dr.y = p.y;
   const dx = dr.sx - p.x, dy = dr.sy - p.y; // puxar para trás
   const len = Math.hypot(dx, dy);
@@ -1051,6 +1128,8 @@ window.addEventListener('keydown', (e) => {
 // ---------------------------------------------------------------------------
 function update(dt) {
   state.time += dt;
+  updateCamera(dt);
+  updateWeather(dt);
   if (state.banner.t > 0) state.banner.t -= dt;
   state.shake = Math.max(0, state.shake - dt * 40);
 
@@ -1097,7 +1176,7 @@ function update(dt) {
       if (pl.x < -200 || pl.x > W + 200) {
         pl.engine?.stop();
         state.plane = null;
-        if (!pl.dropped) state.particles.push({ x: W / 2, y: 420, vx: 0, vy: -20, life: 1.6, max: 1.6, text: 'Bomba não lançada!', kind: 'text' });
+        if (!pl.dropped) state.particles.push({ x: cam.x + VW / 2, y: 420, vx: 0, vy: -20, life: 1.6, max: 1.6, text: 'Bomba não lançada!', kind: 'text' });
       }
     }
     let steps = Math.round(dt / DT);
@@ -1132,6 +1211,27 @@ function update(dt) {
   state.particles = state.particles.filter((p) => p.life > 0);
 }
 
+function updateWeather(dt) {
+  if (state.weatherBanner && state.banner.t <= 0) state.weatherBanner.t -= dt;
+  if (state.weather === 'tempestade') {
+    const want = 160;
+    while (state.rain.length < want) state.rain.push({ x: rand(0, VW), y: rand(-H, 0), v: rand(900, 1300) });
+    for (const r of state.rain) {
+      r.y += r.v * dt;
+      r.x += windNow() * 260 * dt;
+      if (r.y > H) { r.y = rand(-80, 0); r.x = rand(-100, VW + 100); }
+    }
+    state.lightning -= dt;
+    if (state.lightning < -rand(3, 7)) {
+      state.lightning = 0.25;
+      Sound.play('thunder');
+    }
+  } else {
+    state.rain.length = 0;
+    state.lightning = 0;
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Desenho
 // ---------------------------------------------------------------------------
@@ -1145,13 +1245,17 @@ function drawSky() {
   ctx.fillRect(0, 0, view.cw, view.ch);
 }
 
+function drawSun() {
+  ctx.fillStyle = T().sun;
+  ctx.beginPath();
+  ctx.arc(VW * 0.78, 230, 60, 0, Math.PI * 2);
+  ctx.fill();
+}
+
 function drawBackground() {
   const th = T();
-  ctx.fillStyle = th.sun;
-  ctx.beginPath();
-  ctx.arc(1240, 230, 60, 0, Math.PI * 2);
-  ctx.fill();
-
+  ctx.save();
+  ctx.translate(cam.x * 0.55, 0); // paralaxe: o fundo anda mais devagar
   farHills.forEach((pts, i) => {
     ctx.fillStyle = th.hills[i];
     ctx.beginPath();
@@ -1172,6 +1276,7 @@ function drawBackground() {
       }
     }
   }
+  ctx.restore();
 
   ctx.fillStyle = 'rgba(255,255,255,0.75)';
   for (const c of state.clouds) {
@@ -1231,8 +1336,8 @@ function drawTerrain() {
   const th = T();
   ctx.drawImage(terrainCanvas, 0, 0);
   // estende o chão para as bordas da tela (telas mais largas que 16:9)
-  const extra = view.offX / view.scale + 2;
-  if (extra > 2) {
+  const extra = 2000;
+  {
     ctx.fillStyle = th.edge;
     ctx.fillRect(-extra, edgeLeft, extra, H - edgeLeft + 400);
     ctx.fillRect(W, edgeRight, extra, H - edgeRight + 400);
@@ -1247,21 +1352,52 @@ function drawTerrain() {
 function drawWater() {
   const wy = T().water;
   if (!wy) return;
-  const extra = view.offX / view.scale + 4;
+  const extra = 40 - Math.min(0, cam.x);
   const waveY = (x) => wy + Math.sin(x * 0.03 + state.time * 2) * 4;
   ctx.fillStyle = 'rgba(30, 110, 170, 0.72)';
   ctx.beginPath();
-  ctx.moveTo(-extra, H + 600);
-  for (let x = -extra; x <= W + extra; x += 20) ctx.lineTo(x, waveY(x));
-  ctx.lineTo(W + extra, H + 600);
+  const x0 = cam.x - extra, x1 = cam.x + VW + extra;
+  ctx.moveTo(x0, H + 600);
+  for (let x = x0; x <= x1; x += 20) ctx.lineTo(x, waveY(x));
+  ctx.lineTo(x1, H + 600);
   ctx.closePath();
   ctx.fill();
   ctx.strokeStyle = 'rgba(220, 245, 255, 0.7)';
   ctx.lineWidth = 3;
   ctx.beginPath();
-  ctx.moveTo(-extra, waveY(-extra));
-  for (let x = -extra; x <= W + extra; x += 20) ctx.lineTo(x, waveY(x));
+  ctx.moveTo(x0, waveY(x0));
+  for (let x = x0; x <= x1; x += 20) ctx.lineTo(x, waveY(x));
   ctx.stroke();
+}
+
+// Neblina: cobre tudo que está longe da base de quem está jogando
+function drawFog() {
+  if (state.weather !== 'neblina') return;
+  const b = state.bases[state.turn] || state.bases[0];
+  const fog = state.theme === 'deserto' ? '214, 180, 130' : state.theme === 'cidade' ? '120, 110, 140' : '220, 228, 236';
+  const x0 = b.x + b.dir * FOG_CLEAR;
+  const g = ctx.createLinearGradient(x0 - b.dir * 300, 0, x0 + b.dir * 200, 0);
+  g.addColorStop(0, `rgba(${fog}, 0)`);
+  g.addColorStop(1, `rgba(${fog}, 0.94)`);
+  ctx.fillStyle = g;
+  if (b.dir > 0) ctx.fillRect(x0 - 300, -200, W - x0 + 2600, H + 800);
+  else ctx.fillRect(-2600, -200, x0 + 300 + 2600, H + 800);
+}
+
+function drawStorm() {
+  if (state.weather !== 'tempestade') return;
+  ctx.fillStyle = 'rgba(20, 25, 40, 0.28)';
+  ctx.fillRect(0, -100, VW, H + 200);
+  ctx.strokeStyle = 'rgba(190, 210, 255, 0.5)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  const dx = windNow() * 10;
+  for (const r of state.rain) { ctx.moveTo(r.x, r.y); ctx.lineTo(r.x + dx, r.y + 22); }
+  ctx.stroke();
+  if (state.lightning > 0) {
+    ctx.fillStyle = `rgba(255, 255, 255, ${state.lightning * 2.4})`;
+    ctx.fillRect(0, -100, VW, H + 200);
+  }
 }
 
 function drawFlakes() {
@@ -1364,6 +1500,9 @@ function drawAimInfo() {
     }
   }
 
+}
+
+function drawDragLine() {
   const dr = state.drag;
   if (dr && dr.moved) {
     ctx.strokeStyle = 'rgba(255,255,255,0.35)';
@@ -1380,6 +1519,12 @@ function drawAimInfo() {
     ctx.fill();
   }
 
+}
+
+function drawAngleBox() {
+  const b = state.bases[state.turn];
+  if (state.phase !== 'aiming' || !b) return;
+  if (isHuman(b) && WEAPONS[b.weapon].id === 'bomber') return;
   // ângulo / força acima da base, para não cobrir a barra de armas
   const bx = b.x - 60, by = b.groundY - b.h - 150;
   ctx.fillStyle = 'rgba(0,0,0,0.5)';
@@ -1462,8 +1607,8 @@ function drawWeaponBar() {
   ctx.lineWidth = 4;
   ctx.font = 'bold 15px system-ui, sans-serif';
   ctx.textAlign = 'center';
-  ctx.strokeText(cur.desc, W / 2, rects[0].y - 10);
-  ctx.fillText(cur.desc, W / 2, rects[0].y - 10);
+  ctx.strokeText(cur.desc, VW / 2, rects[0].y - 10);
+  ctx.fillText(cur.desc, VW / 2, rects[0].y - 10);
 }
 
 function drawPlane() {
@@ -1472,7 +1617,7 @@ function drawPlane() {
   if (!pl) {
     // dica quando o bombardeiro está selecionado
     if (state.phase === 'aiming' && b && isHuman(b) && WEAPONS[b.weapon].id === 'bomber') {
-      hint('Toque na tela para chamar o bombardeiro');
+      state.hintText = 'Toque na tela para chamar o bombardeiro';
     }
     return;
   }
@@ -1500,7 +1645,36 @@ function drawPlane() {
   const spin = Math.abs(Math.sin(state.time * 60)) * 18 + 4;
   ctx.fillRect(58, -spin, 4, spin * 2);
   ctx.restore();
-  if (!pl.dropped && pl.dropX === null && isHuman(owner)) hint('Toque para soltar a bomba!');
+  if (!pl.dropped && pl.dropX === null && isHuman(owner)) state.hintText = 'Toque para soltar a bomba!';
+}
+
+function drawHints() {
+  if (state.hintText) hint(state.hintText);
+  state.hintText = null;
+}
+
+// Minimapa no topo: mostra o mapa inteiro, as bases, o tiro e a parte visível
+function drawMinimap() {
+  if (state.weather === 'neblina') return;
+  const mw = Math.min(440, VW - 760), mh = 64;
+  if (mw < 200) return;
+  const mx = VW / 2 - mw / 2, my = 10;
+  const k = mw / W;
+  ctx.fillStyle = 'rgba(0,0,0,0.45)';
+  roundRect(mx - 4, my - 4, mw + 8, mh + 8, 8);
+  ctx.fill();
+  ctx.drawImage(terrainCanvas, mx, my, mw, mh);
+  const ky = mh / H;
+  for (const b of state.bases) {
+    ctx.fillStyle = b.color;
+    ctx.fillRect(mx + (b.x - 10 / k * 0) * k - 5, my + (b.groundY - b.h) * ky - 3, 10, 6);
+  }
+  ctx.fillStyle = '#ffd24a';
+  for (const sh of state.shells) ctx.fillRect(mx + sh.x * k - 2, my + clamp(sh.y, 0, H) * ky - 2, 4, 4);
+  if (state.plane) ctx.fillRect(mx + state.plane.x * k - 4, my + state.plane.y * ky - 1, 8, 3);
+  ctx.strokeStyle = 'rgba(255,255,255,0.8)';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(mx + cam.x * k, my, VW * k, mh);
 }
 
 function hint(text) {
@@ -1509,8 +1683,8 @@ function hint(text) {
   ctx.lineWidth = 5;
   ctx.strokeStyle = 'rgba(0,0,0,0.6)';
   ctx.fillStyle = '#ffd24a';
-  ctx.strokeText(text, W / 2, 290);
-  ctx.fillText(text, W / 2, 290);
+  ctx.strokeText(text, VW / 2, 290);
+  ctx.fillText(text, VW / 2, 290);
 }
 
 function drawShells() {
@@ -1605,7 +1779,7 @@ function drawHud() {
   const topY = Math.max(0, -view.offY / view.scale) + 16;
   state.bases.forEach((b) => {
     const w = 300, h = 22;
-    const x = b.side === 0 ? 24 : W - 24 - w;
+    const x = b.side === 0 ? 24 : VW - 24 - w;
     ctx.fillStyle = 'rgba(0,0,0,0.45)';
     roundRect(x - 6, topY - 6, w + 12, h + 34, 10);
     ctx.fill();
@@ -1627,16 +1801,17 @@ function drawHud() {
   });
 
   // vento
-  const cx = W / 2, cy = topY + 104;
+  const cx = VW / 2, cy = topY + 104;
   ctx.fillStyle = 'rgba(0,0,0,0.45)';
   roundRect(cx - 110, cy - 18, 220, 46, 10);
   ctx.fill();
   ctx.fillStyle = '#fff';
   ctx.font = 'bold 14px system-ui, sans-serif';
   ctx.textAlign = 'center';
-  const ws = Math.round(Math.abs(state.wind) * 10);
+  const wnow = windNow();
+  const ws = Math.round(Math.abs(wnow) * 10);
   ctx.fillText(ws === 0 ? 'Sem vento' : `Vento ${ws}`, cx, cy - 2);
-  const len = state.wind * 90;
+  const len = clamp(wnow, -1.2, 1.2) * 90;
   ctx.strokeStyle = '#8fd3ff';
   ctx.fillStyle = '#8fd3ff';
   ctx.lineWidth = 5;
@@ -1661,11 +1836,38 @@ function drawHud() {
     ctx.font = 'bold 40px system-ui, sans-serif';
     const tw = Math.max(400, ctx.measureText(state.banner.text).width + 60);
     ctx.fillStyle = 'rgba(0,0,0,0.5)';
-    roundRect(W / 2 - tw / 2, 300, tw, 70, 14);
+    roundRect(VW / 2 - tw / 2, 300, tw, 70, 14);
     ctx.fill();
     ctx.fillStyle = b ? b.color : '#fff';
     ctx.textAlign = 'center';
-    ctx.fillText(state.banner.text, W / 2, 350);
+    ctx.fillText(state.banner.text, VW / 2, 350);
+    ctx.globalAlpha = 1;
+  }
+
+  // clima atual
+  ctx.font = 'bold 13px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.lineWidth = 4;
+  ctx.strokeStyle = 'rgba(0,0,0,0.5)';
+  ctx.fillStyle = '#fff';
+  const wl = WEATHERS[state.weather].name;
+  ctx.strokeText(wl, cx, cy + 44);
+  ctx.fillText(wl, cx, cy + 44);
+
+  const wb = state.weatherBanner;
+  if (wb && wb.t > 0 && state.banner.t <= 0) {
+    const k = clamp(wb.t / 0.4, 0, 1);
+    ctx.globalAlpha = k;
+    ctx.font = 'bold 36px system-ui, sans-serif';
+    const tw = Math.max(420, ctx.measureText(wb.text).width + 60);
+    ctx.fillStyle = 'rgba(0,0,0,0.55)';
+    roundRect(VW / 2 - tw / 2, 290, tw, 96, 14);
+    ctx.fill();
+    ctx.fillStyle = '#8fd3ff';
+    ctx.fillText(wb.text, VW / 2, 336);
+    ctx.font = 'bold 18px system-ui, sans-serif';
+    ctx.fillStyle = '#fff';
+    ctx.fillText(wb.sub, VW / 2, 368);
     ctx.globalAlpha = 1;
   }
 
@@ -1673,7 +1875,7 @@ function drawHud() {
     ctx.fillStyle = 'rgba(255,255,255,0.8)';
     ctx.font = 'bold 18px system-ui, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('CPU mirando...', W / 2, cy + 60);
+    ctx.fillText('CPU mirando...', VW / 2, cy + 70);
   }
 }
 
@@ -1682,7 +1884,12 @@ function render() {
   drawSky();
   const sx = state.shake ? rand(-state.shake, state.shake) : 0;
   const sy = state.shake ? rand(-state.shake, state.shake) : 0;
-  ctx.setTransform(view.dpr * view.scale, 0, 0, view.dpr * view.scale, view.dpr * (view.offX + sx), view.dpr * (view.offY + sy));
+  const sc = view.dpr * view.scale;
+  const screenT = () => ctx.setTransform(sc, 0, 0, sc, view.dpr * view.offX, view.dpr * view.offY);
+  const worldT = () => ctx.setTransform(sc, 0, 0, sc, view.dpr * (view.offX + sx) - sc * cam.x, view.dpr * (view.offY + sy));
+  screenT();
+  drawSun();
+  worldT();
   drawBackground();
   if (state.bases.length) {
     drawTerrain();
@@ -1690,13 +1897,20 @@ function render() {
     state.bases.forEach(drawBase);
     drawWater();
     drawAimInfo();
+    drawAngleBox();
     drawPlane();
     drawShells();
     drawParticles();
     drawFlakes();
+    drawFog();
+    screenT();
+    drawStorm();
     if (state.phase !== 'menu') {
+      drawDragLine();
       drawHud();
+      drawMinimap();
       drawWeaponBar();
+      drawHints();
     }
   }
 }
@@ -1814,4 +2028,4 @@ setupMap();
 requestAnimationFrame(loop);
 
 // Ganchos para testes automatizados
-window.__fobwar = { state, newGame, planShot, planBomber, dropBomb, fire, update, setupMap, WEAPONS, THEMES, LEVELS, progress, openLevels };
+window.__fobwar = { setWeather, windNow, state, newGame, planShot, planBomber, dropBomb, fire, update, setupMap, WEAPONS, THEMES, LEVELS, progress, openLevels };
