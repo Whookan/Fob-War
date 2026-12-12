@@ -66,7 +66,14 @@ const WEAPONS = [
   { id: 'cluster', name: 'Fragmentação', ammo: 2, radius: 30, dmg: 0.32, desc: 'Divide em 5 no ar' },
   { id: 'homing', name: 'Teleguiado', ammo: 1, radius: 40, dmg: 0.9, desc: 'Persegue o alvo' },
   { id: 'bouncer', name: 'Quicante', ammo: 2, radius: 42, dmg: 1, desc: 'Quica 3 vezes' },
+  { id: 'bomber', name: 'Bombardeiro', ammo: 1, radius: 58, dmg: 1.1, desc: 'Toque para chamar o avião e toque de novo para soltar a bomba' },
 ];
+
+// Bombardeiro: o avião cruza a tela nessa altura e velocidade; a bomba sai
+// com a velocidade do avião e depois sofre gravidade e vento.
+const PLANE_Y = 200;
+const PLANE_SPEED = 330;
+const BOMB = { id: 'bomb', name: 'Bomba', radius: 58, dmg: 1.1 };
 
 // ---------------------------------------------------------------------------
 // Mapas
@@ -527,6 +534,7 @@ const state = {
   drag: null,
   ai: null,
   level: null,      // índice da fase da campanha, ou null
+  plane: null,
   aiErr: null,
   windMul: 1,
   time: 0,
@@ -591,6 +599,8 @@ function newGame(mode, levelIdx = null) {
   state.shells = [];
   state.particles = [];
   state.shake = 0;
+  state.plane?.engine?.stop();
+  state.plane = null;
   hide(menuEl); hide(overEl); hide(levelsEl); show(pauseBtn);
   startTurn(true);
 }
@@ -785,12 +795,27 @@ function updateShell(s) {
   }
 }
 
-function fire() {
+function fire(aiPlan = null) {
   const b = state.bases[state.turn];
   const wi = b.weapon;
   if (!b.ammo[wi]) return;
   if (b.ammo[wi] !== Infinity) b.ammo[wi]--;
   b.shots++;
+  if (WEAPONS[wi].id === 'bomber') {
+    state.shells = [];
+    state.plane = {
+      owner: b.side,
+      dir: b.dir,
+      x: b.dir > 0 ? -120 : W + 120,
+      y: PLANE_Y,
+      vx: b.dir * PLANE_SPEED,
+      dropped: false,
+      dropX: aiPlan?.dropX ?? null,
+      engine: Sound.loop('plane'),
+    };
+    state.phase = 'flying';
+    return;
+  }
   state.shells = [launch(b, wi)];
   state.phase = 'flying';
   Sound.play('fire');
@@ -847,6 +872,22 @@ function explode(x, y, radius, dmgScale) {
   }
 }
 
+function makeBomb(owner, x, dir) {
+  return {
+    x, y: PLANE_Y + 14, px: x, py: PLANE_Y + 14,
+    vx: dir * PLANE_SPEED, vy: 0,
+    t: 1, owner, weapon: BOMB, bounces: 0, split: true, trail: [],
+  };
+}
+
+function dropBomb() {
+  const pl = state.plane;
+  if (!pl || pl.dropped) return;
+  pl.dropped = true;
+  state.shells.push(makeBomb(pl.owner, pl.x, pl.dir));
+  Sound.play('bombfall');
+}
+
 // ---------------------------------------------------------------------------
 // IA: simula tiros e escolhe o melhor, com um erro conforme a dificuldade
 // ---------------------------------------------------------------------------
@@ -860,6 +901,25 @@ function simulateLanding(b, angle, power) {
     if (r) return { x: s.x, y: s.y, out: r === 'out' };
   }
   return { x: s.x, y: s.y, out: true };
+}
+
+// Melhor ponto para soltar a bomba do avião
+function planBomber(me, target) {
+  const tx = target.x, ty = target.groundY - target.h / 2;
+  let best = { dropX: W / 2, score: Infinity };
+  for (let x = 0; x <= W; x += 4) {
+    const s = makeBomb(me.side, x, me.dir);
+    let l = null;
+    for (let i = 0; i < 2400 && !l; i++) {
+      const r = step(s, state.wind);
+      if (r) l = { x: s.x, y: s.y, out: r === 'out' };
+    }
+    if (!l) continue;
+    let score = Math.hypot(l.x - tx, l.y - ty) + (l.out ? 2000 : 0);
+    if (Math.abs(l.x - me.x) < 140) score += 3000;
+    if (score < best.score) best = { dropX: x, score };
+  }
+  return best;
 }
 
 function planShot(me, target) {
@@ -885,8 +945,19 @@ function planShot(me, target) {
   else if (best.score < 60 && has('heavy') && Math.random() < 0.5) weapon = idx('heavy');
   else if (best.score < 80 && has('cluster') && Math.random() < 0.4) weapon = idx('cluster');
 
+  // Bombardeiro: quando o canhão não acha tiro bom, ou de vez em quando
+  let dropX = null;
+  if (has('bomber') && (weapon === 0 && best.score > 70 || Math.random() < 0.35)) {
+    const bp = planBomber(me, target);
+    if (bp.score < 60) {
+      weapon = idx('bomber');
+      dropX = bp.dropX + randn() * diff.angleErr * 9;
+    }
+  }
+
   return {
     weapon,
+    dropX,
     angle: clamp(best.angle + randn() * diff.angleErr, 5, 88),
     power: clamp(best.power + randn() * diff.powerErr, 0.15, 1),
   };
@@ -917,12 +988,21 @@ function currentHuman() {
 
 canvas.addEventListener('pointerdown', (e) => {
   Sound.init();
+  const pl = state.plane;
+  if (pl && !pl.dropped && pl.dropX === null && isHuman(state.bases[pl.owner])) {
+    dropBomb();
+    return;
+  }
   const b = currentHuman();
   if (!b) return;
   const p = toWorld(e.clientX, e.clientY);
   const slot = slotAt(p);
   if (slot >= 0) {
     if (b.ammo[slot] > 0) { b.weapon = slot; Sound.play('turn'); }
+    return;
+  }
+  if (WEAPONS[b.weapon].id === 'bomber') {
+    fire();
     return;
   }
   canvas.setPointerCapture(e.pointerId);
@@ -1000,10 +1080,26 @@ function update(dt) {
     const e = k * k * (3 - 2 * k);
     b.angle = ai.fromA + (ai.angle - ai.fromA) * e;
     b.power = ai.fromP + (ai.power - ai.fromP) * e;
-    if (ai.t > 1.9) { state.ai = null; fire(); }
+    if (ai.t > 1.9) { state.ai = null; fire(ai); }
   }
 
   if (state.phase === 'flying') {
+    const pl = state.plane;
+    if (pl) {
+      const prevX = pl.x;
+      pl.x += pl.vx * dt;
+      // CPU solta a bomba quando passa pelo ponto planejado
+      if (!pl.dropped && pl.dropX !== null && (prevX - pl.dropX) * (pl.x - pl.dropX) <= 0) {
+        pl.x = pl.dropX;
+        dropBomb();
+        pl.x = prevX + pl.vx * dt;
+      }
+      if (pl.x < -200 || pl.x > W + 200) {
+        pl.engine?.stop();
+        state.plane = null;
+        if (!pl.dropped) state.particles.push({ x: W / 2, y: 420, vx: 0, vy: -20, life: 1.6, max: 1.6, text: 'Bomba não lançada!', kind: 'text' });
+      }
+    }
     let steps = Math.round(dt / DT);
     while (steps-- > 0) {
       for (const s of state.shells.slice()) if (!s.dead) updateShell(s);
@@ -1014,7 +1110,7 @@ function update(dt) {
       if (s.trail.length > 40) s.trail.shift();
     }
     state.shells = state.shells.filter((s) => !s.dead);
-    if (!state.shells.length) {
+    if (!state.shells.length && !state.plane) {
       state.phase = 'settling';
       state.settleTimer = 1.0;
     }
@@ -1253,6 +1349,7 @@ function drawAimInfo() {
   const b = state.bases[state.turn];
   if (state.phase !== 'aiming' || !b) return;
   const human = isHuman(b);
+  if (human && WEAPONS[b.weapon].id === 'bomber') return; // avião não usa mira do canhão
 
   if (human) {
     const s = launch(b);
@@ -1319,6 +1416,10 @@ function drawWeaponIcon(id, x, y, color) {
     }
   } else if (id === 'homing') {
     ctx.beginPath(); ctx.moveTo(16, 0); ctx.lineTo(4, -6); ctx.lineTo(-12, -6); ctx.lineTo(-16, -11); ctx.lineTo(-16, 11); ctx.lineTo(-12, 6); ctx.lineTo(4, 6); ctx.closePath(); ctx.fill();
+  } else if (id === 'bomber') {
+    ctx.beginPath(); ctx.ellipse(0, 0, 16, 5, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillRect(-4, -12, 7, 24);
+    ctx.fillRect(-15, -8, 4, 9);
   } else if (id === 'bouncer') {
     ctx.beginPath(); ctx.arc(10, -4, 6, 0, Math.PI * 2); ctx.fill();
     ctx.beginPath(); ctx.moveTo(-18, -10); ctx.quadraticCurveTo(-12, 14, -6, 8); ctx.quadraticCurveTo(0, -8, 6, 2); ctx.stroke();
@@ -1365,6 +1466,53 @@ function drawWeaponBar() {
   ctx.fillText(cur.desc, W / 2, rects[0].y - 10);
 }
 
+function drawPlane() {
+  const pl = state.plane;
+  const b = state.bases[state.turn];
+  if (!pl) {
+    // dica quando o bombardeiro está selecionado
+    if (state.phase === 'aiming' && b && isHuman(b) && WEAPONS[b.weapon].id === 'bomber') {
+      hint('Toque na tela para chamar o bombardeiro');
+    }
+    return;
+  }
+  const owner = state.bases[pl.owner];
+  ctx.save();
+  ctx.translate(pl.x, pl.y);
+  ctx.scale(pl.dir, 1);
+  // corpo
+  ctx.fillStyle = '#5d6670';
+  ctx.beginPath(); ctx.ellipse(0, 0, 58, 12, 0, 0, Math.PI * 2); ctx.fill();
+  // cabine
+  ctx.fillStyle = '#9fd4ff';
+  ctx.beginPath(); ctx.ellipse(30, -6, 14, 6, 0, Math.PI, 0); ctx.fill();
+  // asa e cauda
+  ctx.fillStyle = owner.color;
+  ctx.beginPath(); ctx.moveTo(8, 0); ctx.lineTo(-18, 26); ctx.lineTo(-30, 26); ctx.lineTo(-14, 0); ctx.closePath(); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(-44, -4); ctx.lineTo(-62, -28); ctx.lineTo(-54, -28); ctx.lineTo(-36, -6); ctx.closePath(); ctx.fill();
+  // bomba presa embaixo
+  if (!pl.dropped) {
+    ctx.fillStyle = '#222';
+    ctx.beginPath(); ctx.ellipse(0, 14, 12, 6, 0, 0, Math.PI * 2); ctx.fill();
+  }
+  // hélice
+  ctx.fillStyle = 'rgba(40,40,40,0.5)';
+  const spin = Math.abs(Math.sin(state.time * 60)) * 18 + 4;
+  ctx.fillRect(58, -spin, 4, spin * 2);
+  ctx.restore();
+  if (!pl.dropped && pl.dropX === null && isHuman(owner)) hint('Toque para soltar a bomba!');
+}
+
+function hint(text) {
+  ctx.font = 'bold 22px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.lineWidth = 5;
+  ctx.strokeStyle = 'rgba(0,0,0,0.6)';
+  ctx.fillStyle = '#ffd24a';
+  ctx.strokeText(text, W / 2, 290);
+  ctx.fillText(text, W / 2, 290);
+}
+
 function drawShells() {
   ctx.lineCap = 'round';
   const topY = -view.offY / view.scale;
@@ -1381,7 +1529,7 @@ function drawShells() {
       ctx.stroke();
     }
     const id = s.weapon.id;
-    const r = id === 'heavy' ? 11 : id === 'bomblet' ? 5 : 7;
+    const r = id === 'heavy' || id === 'bomb' ? 10 : id === 'bomblet' ? 5 : 7;
     if (homing) {
       ctx.save();
       ctx.translate(s.x, s.y);
@@ -1542,6 +1690,7 @@ function render() {
     state.bases.forEach(drawBase);
     drawWater();
     drawAimInfo();
+    drawPlane();
     drawShells();
     drawParticles();
     drawFlakes();
@@ -1651,6 +1800,8 @@ levelGrid.addEventListener('click', (e) => {
 document.getElementById('campaignBtn').addEventListener('click', () => { Sound.init(); openLevels(); });
 document.getElementById('levelsBack').addEventListener('click', () => { hide(levelsEl); show(menuEl); });
 pauseBtn.addEventListener('click', () => {
+  state.plane?.engine?.stop();
+  state.plane = null;
   state.phase = 'menu';
   state.drag = null;
   hide(pauseBtn);
@@ -1663,4 +1814,4 @@ setupMap();
 requestAnimationFrame(loop);
 
 // Ganchos para testes automatizados
-window.__fobwar = { state, newGame, planShot, fire, update, setupMap, WEAPONS, THEMES, LEVELS, progress, openLevels };
+window.__fobwar = { state, newGame, planShot, planBomber, dropBomb, fire, update, setupMap, WEAPONS, THEMES, LEVELS, progress, openLevels };

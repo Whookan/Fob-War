@@ -1,8 +1,8 @@
 // Sons do jogo.
 // Se existir um arquivo em www/sounds/<nome>.mp3 (ex.: gerado no ElevenLabs),
 // ele é usado. Caso contrário, o som é sintetizado com Web Audio.
-const NAMES = ['fire', 'explosion', 'hit', 'win', 'turn'];
-const VOLUME = { fire: 0.8, explosion: 0.9, hit: 0.6, win: 0.8, turn: 0.5 };
+const NAMES = ['fire', 'explosion', 'hit', 'win', 'turn', 'plane', 'bombfall'];
+const VOLUME = { fire: 0.8, explosion: 0.9, hit: 0.6, win: 0.8, turn: 0.5, plane: 0.45, bombfall: 0.6 };
 
 function load(key, fallback) {
   try { const v = localStorage.getItem(key); return v === null ? fallback : v === '1'; } catch { return fallback; }
@@ -61,6 +61,44 @@ export const Sound = {
     }
     const fn = this[`_${name}`];
     if (fn) fn.call(this, this.ctx.currentTime);
+  },
+
+  // Som contínuo (ex.: motor do avião). Retorna { stop() }.
+  loop(name) {
+    if (!this.ctx || this.muted) return { stop() {} };
+    const t = this.ctx.currentTime;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(VOLUME[name] ?? 0.5, t + 0.4);
+    g.connect(this.master);
+    let src;
+    const buf = this.buffers[name];
+    if (buf) {
+      src = this.ctx.createBufferSource();
+      src.buffer = buf;
+      src.loop = true;
+      src.connect(g);
+    } else {
+      // motor sintetizado: dente de serra grave filtrado
+      src = this.ctx.createOscillator();
+      src.type = 'sawtooth';
+      src.frequency.value = 62;
+      const f = this.ctx.createBiquadFilter();
+      f.type = 'lowpass';
+      f.frequency.value = 380;
+      g.gain.exponentialRampToValueAtTime(0.18, t + 0.4);
+      src.connect(f).connect(g);
+    }
+    src.start(t);
+    return {
+      stop: () => {
+        const now = this.ctx.currentTime;
+        g.gain.cancelScheduledValues(now);
+        g.gain.setValueAtTime(g.gain.value, now);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + 0.4);
+        src.stop(now + 0.45);
+      },
+    };
   },
 
   // Trilha de fundo (www/sounds/music.mp3), em loop
@@ -127,6 +165,10 @@ export const Sound = {
   _hit(t) {
     this._tone(t, 'square', 320, 140, 0.35, 0.25);
     this._tone(t + 0.02, 'triangle', 620, 300, 0.4, 0.25);
+  },
+
+  _bombfall(t) {
+    this._tone(t, 'sine', 1800, 500, 1.6, 0.12);
   },
 
   _turn(t) {

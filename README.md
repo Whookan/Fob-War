@@ -37,6 +37,7 @@ Toque numa arma na barra de baixo para trocar (no computador, teclas 1 a 5). A m
 | Fragmentação  | 2       | Divide em 5 bombinhas no ponto mais alto do voo        |
 | Teleguiado    | 1       | Depois de meio segundo vira um míssil que persegue a base inimiga (pode bater em obstáculos) |
 | Quicante      | 2       | Quica até 3 vezes no terreno antes de explodir         |
+| Bombardeiro   | 1       | Toque para chamar o avião, que cruza o céu; toque de novo para soltar a bomba. A bomba sai com a velocidade do avião e o vento desvia a queda. Se não soltar, perde a bomba |
 
 ## Mapas
 
@@ -87,6 +88,8 @@ e ficam em `www/sounds/`. No menu dá para ligar e desligar a música e os efeit
 | `turn.mp3`       | início de cada turno      |
 | `win.mp3`        | fim de partida            |
 | `music.mp3`      | trilha de fundo, em loop  |
+| `plane.mp3`      | motor do bombardeiro (loop) |
+| `bombfall.mp3`   | assobio da bomba caindo   |
 
 Para trocar um som, basta substituir o arquivo com o mesmo nome. Se algum faltar,
 o jogo usa um som sintetizado no lugar.
