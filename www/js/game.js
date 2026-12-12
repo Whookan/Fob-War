@@ -26,6 +26,38 @@ const DIFFICULTIES = [
 ];
 
 // ---------------------------------------------------------------------------
+// Campanha: 10 fases, 2 por mapa, CPU cada vez mais precisa e resistente.
+// err = erro da mira da CPU (força, graus); par = tiros para a 3ª estrela.
+// ---------------------------------------------------------------------------
+const LEVELS = [
+  { name: 'Primeiro contato', map: 'pradaria', err: [0.08, 5], cpuHp: 80, par: 6 },
+  { name: 'Fogo cruzado', map: 'pradaria', err: [0.06, 4], cpuHp: 100, par: 6 },
+  { name: 'Areia quente', map: 'deserto', err: [0.05, 3.5], cpuHp: 100, par: 6 },
+  { name: 'Tempestade de areia', map: 'deserto', err: [0.045, 3], cpuHp: 110, par: 7, wind: 1.3 },
+  { name: 'Pico gelado', map: 'neve', err: [0.04, 2.5], cpuHp: 110, par: 7 },
+  { name: 'Nevasca', map: 'neve', err: [0.035, 2], cpuHp: 120, par: 7, wind: 1.3 },
+  { name: 'Zona urbana', map: 'cidade', err: [0.03, 1.6], cpuHp: 120, par: 7 },
+  { name: 'Toque de recolher', map: 'cidade', err: [0.025, 1.2], cpuHp: 130, par: 8 },
+  { name: 'Desembarque', map: 'ilhas', err: [0.02, 0.9], cpuHp: 140, par: 8 },
+  { name: 'Batalha final', map: 'ilhas', err: [0.012, 0.6], cpuHp: 160, par: 9, cpuAmmo: { heavy: 2, homing: 2 } },
+];
+
+const SAVE_KEY = 'fobwar.campaign';
+function loadProgress() {
+  try {
+    const p = JSON.parse(localStorage.getItem(SAVE_KEY));
+    if (p && Array.isArray(p.stars)) return { stars: LEVELS.map((_, i) => p.stars[i] | 0) };
+  } catch { /* sem progresso salvo */ }
+  return { stars: LEVELS.map(() => 0) };
+}
+function saveProgress(p) {
+  try { localStorage.setItem(SAVE_KEY, JSON.stringify(p)); } catch { /* sem armazenamento */ }
+}
+const progress = loadProgress();
+// uma fase abre quando a anterior foi vencida (pelo menos 1 estrela)
+const isUnlocked = (i) => i === 0 || progress.stars[i - 1] > 0;
+
+// ---------------------------------------------------------------------------
 // Armas
 // ---------------------------------------------------------------------------
 const WEAPONS = [
@@ -494,12 +526,15 @@ const state = {
   banner: { text: '', t: 0 },
   drag: null,
   ai: null,
+  level: null,      // índice da fase da campanha, ou null
+  aiErr: null,
+  windMul: 1,
   time: 0,
 };
 
 const T = () => THEMES[state.theme];
 
-function makeBase(side) {
+function makeBase(side, maxHp = MAX_HP) {
   const left = side === 0;
   return {
     side,
@@ -513,8 +548,10 @@ function makeBase(side) {
     dir: left ? 1 : -1,
     angle: 45,
     power: 0.6,
-    hp: MAX_HP,
-    shownHp: MAX_HP,
+    hp: maxHp,
+    maxHp,
+    shownHp: maxHp,
+    shots: 0,
     flash: 0,
     weapon: 0,
     ammo: WEAPONS.map((w) => w.ammo),
@@ -529,24 +566,32 @@ function isHuman(b) {
   return state.mode === 'pvp' || b.side === 0;
 }
 
-function setupMap() {
-  state.theme = state.mapChoice === 'random' ? pick(THEME_KEYS) : state.mapChoice;
-  state.bases = [makeBase(0), makeBase(1)];
+function setupMap(level = null) {
+  state.theme = level ? level.map : state.mapChoice === 'random' ? pick(THEME_KEYS) : state.mapChoice;
+  state.bases = [makeBase(0), makeBase(1, level ? level.cpuHp : MAX_HP)];
+  if (level && level.cpuAmmo) {
+    for (const [id, n] of Object.entries(level.cpuAmmo)) state.bases[1].ammo[WEAPONS.findIndex((w) => w.id === id)] = n;
+  }
   if (state.theme === 'ilhas') state.bases.forEach((b) => { b.groundY = 700 + rand(-15, 10); });
   generateTerrain(state.bases, state.theme);
   state.clouds = Array.from({ length: 7 }, () => ({ x: rand(-200, W + 200), y: rand(40, 260), s: rand(0.6, 1.4) }));
   state.flakes = T().snow ? Array.from({ length: 140 }, () => ({ x: rand(-100, W + 100), y: rand(-50, H), s: rand(0.5, 1.5) })) : [];
 }
 
-function newGame(mode) {
+function newGame(mode, levelIdx = null) {
   state.mode = mode;
-  setupMap();
+  state.level = levelIdx;
+  const level = levelIdx === null ? null : LEVELS[levelIdx];
+  const d = DIFFICULTIES[state.difficulty];
+  state.aiErr = level ? { powerErr: level.err[0], angleErr: level.err[1] } : d;
+  state.windMul = level?.wind ?? 1;
+  setupMap(level);
   state.turn = mode === 'cpu' ? 0 : Math.random() < 0.5 ? 0 : 1;
-  state.wind = rand(-0.6, 0.6) * T().wind;
+  state.wind = rand(-0.6, 0.6) * T().wind * state.windMul;
   state.shells = [];
   state.particles = [];
   state.shake = 0;
-  hide(menuEl); hide(overEl); show(pauseBtn);
+  hide(menuEl); hide(overEl); hide(levelsEl); show(pauseBtn);
   startTurn(true);
 }
 
@@ -555,7 +600,8 @@ function startTurn(first = false) {
   const b = state.bases[state.turn];
   if (!b.ammo[b.weapon]) b.weapon = 0;
   const label = isHuman(b) && state.mode === 'cpu' ? 'Sua vez!' : `Vez do ${b.name}`;
-  state.banner = { text: first ? `${THEMES[state.theme].name} · ${label}` : label, t: 1.6 };
+  const where = state.level !== null ? `Fase ${state.level + 1}: ${LEVELS[state.level].name}` : THEMES[state.theme].name;
+  state.banner = { text: first ? `${where} · ${label}` : label, t: first ? 2.2 : 1.6 };
   Sound.play('turn');
   state.ai = null;
   if (!isHuman(b)) {
@@ -569,7 +615,7 @@ function nextTurn() {
   const [a, b] = state.bases;
   if (a.hp <= 0 || b.hp <= 0) return gameOver();
   state.turn = 1 - state.turn;
-  const maxW = T().wind;
+  const maxW = T().wind * state.windMul;
   state.wind = clamp(state.wind + rand(-0.45, 0.45), -maxW, maxW);
   if (Math.random() < 0.15) state.wind = rand(-maxW, maxW);
   startTurn();
@@ -592,6 +638,30 @@ function gameOver() {
   }
   overTitle.textContent = title;
   overSub.textContent = sub;
+  overStars.textContent = '';
+  nextBtn.classList.add('hidden');
+  if (state.level !== null) {
+    const lv = LEVELS[state.level];
+    const won = a.hp > 0 && b.hp <= 0;
+    if (won) {
+      const hpOk = a.hp >= a.maxHp * 0.5;
+      const parOk = a.shots <= lv.par;
+      const stars = 1 + (hpOk ? 1 : 0) + (parOk ? 1 : 0);
+      const isNew = stars > progress.stars[state.level];
+      progress.stars[state.level] = Math.max(progress.stars[state.level], stars);
+      saveProgress(progress);
+      overStars.textContent = '★'.repeat(stars) + '☆'.repeat(3 - stars);
+      overSub.textContent = [
+        `Vitória: ★`,
+        `Vida acima de 50%: ${hpOk ? '★' : '☆'}`,
+        `Em até ${lv.par} tiros (${a.shots}): ${parOk ? '★' : '☆'}`,
+      ].join('   ·   ') + (isNew ? '' : '');
+      if (state.level + 1 < LEVELS.length) nextBtn.classList.remove('hidden');
+      else overSub.textContent += '   ·   Campanha completa!';
+    } else {
+      overSub.textContent = 'Tente de novo: mire com calma e observe o vento.';
+    }
+  }
   Sound.play('win');
   setTimeout(() => { show(overEl); hide(pauseBtn); }, 900);
 }
@@ -720,6 +790,7 @@ function fire() {
   const wi = b.weapon;
   if (!b.ammo[wi]) return;
   if (b.ammo[wi] !== Infinity) b.ammo[wi]--;
+  b.shots++;
   state.shells = [launch(b, wi)];
   state.phase = 'flying';
   Sound.play('fire');
@@ -803,7 +874,7 @@ function planShot(me, target) {
       if (score < best.score) best = { angle: a, power: p, score };
     }
   }
-  const diff = DIFFICULTIES[state.difficulty];
+  const diff = state.aiErr || DIFFICULTIES[state.difficulty];
 
   // Escolha de arma: teleguiado quando não acha um tiro limpo,
   // pesada/fragmentação quando o tiro é bom; às vezes guarda munição.
@@ -1397,14 +1468,14 @@ function drawHud() {
     ctx.fillText(label, b.side === 0 ? x : x + w, topY + 14);
     ctx.fillStyle = 'rgba(255,255,255,0.18)';
     ctx.fillRect(x, topY + 22, w, h - 6);
-    const frac = clamp(b.shownHp / MAX_HP, 0, 1);
+    const frac = clamp(b.shownHp / b.maxHp, 0, 1);
     ctx.fillStyle = b.color;
     if (b.side === 0) ctx.fillRect(x, topY + 22, w * frac, h - 6);
     else ctx.fillRect(x + w * (1 - frac), topY + 22, w * frac, h - 6);
     ctx.fillStyle = '#fff';
     ctx.font = 'bold 13px system-ui, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(`${Math.ceil(b.hp)} / ${MAX_HP}`, x + w / 2, topY + 34);
+    ctx.fillText(`${Math.ceil(b.hp)} / ${b.maxHp}`, x + w / 2, topY + 34);
   });
 
   // vento
@@ -1501,6 +1572,11 @@ const overSub = document.getElementById('overSub');
 const pauseBtn = document.getElementById('pauseBtn');
 const diffBtn = document.getElementById('diffBtn');
 const mapBtn = document.getElementById('mapBtn');
+const levelsEl = document.getElementById('levels');
+const levelGrid = document.getElementById('levelGrid');
+const overStars = document.getElementById('overStars');
+const nextBtn = document.getElementById('nextBtn');
+const againBtn = document.getElementById('againBtn');
 function show(el) { el.classList.remove('hidden'); }
 function hide(el) { el.classList.add('hidden'); }
 
@@ -1515,7 +1591,7 @@ menuEl.querySelectorAll('button[data-mode]').forEach((btn) => {
   btn.addEventListener('click', () => {
     Sound.init();
     tryFullscreen();
-    newGame(btn.dataset.mode);
+    newGame(btn.dataset.mode, null);
   });
 });
 diffBtn.addEventListener('click', () => {
@@ -1539,14 +1615,47 @@ mapBtn.addEventListener('click', () => {
   mapBtn.textContent = `Mapa: ${state.mapChoice === 'random' ? 'Aleatório' : THEMES[state.mapChoice].name}`;
   if (state.mapChoice !== 'random') setupMap(); // mostra o mapa ao fundo do menu
 });
-document.getElementById('againBtn').addEventListener('click', () => newGame(state.mode));
+againBtn.addEventListener('click', () => newGame(state.mode, state.level));
+nextBtn.addEventListener('click', () => newGame('cpu', state.level + 1));
 document.getElementById('menuBtn').addEventListener('click', () => {
-  hide(overEl); show(menuEl); state.phase = 'menu';
+  hide(overEl);
+  state.phase = 'menu';
+  if (state.level !== null) openLevels();
+  else show(menuEl);
 });
+
+// Tela de fases
+function openLevels() {
+  const total = progress.stars.reduce((a, b) => a + b, 0);
+  document.getElementById('starTotal').textContent = `★ ${total} / ${LEVELS.length * 3}`;
+  levelGrid.innerHTML = LEVELS.map((lv, i) => {
+    const open = isUnlocked(i);
+    const st = progress.stars[i];
+    return `<button class="level ${open ? '' : 'locked'}" data-level="${i}" ${open ? '' : 'disabled'}>
+      <span class="num">${open ? i + 1 : '🔒'}</span>
+      <span class="lname">${lv.name}</span>
+      <span class="lmap">${THEMES[lv.map].name}</span>
+      <span class="lstars">${'★'.repeat(st)}${'☆'.repeat(3 - st)}</span>
+    </button>`;
+  }).join('');
+  hide(menuEl);
+  show(levelsEl);
+}
+levelGrid.addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-level]');
+  if (!btn || btn.disabled) return;
+  Sound.init();
+  tryFullscreen();
+  newGame('cpu', +btn.dataset.level);
+});
+document.getElementById('campaignBtn').addEventListener('click', () => { Sound.init(); openLevels(); });
+document.getElementById('levelsBack').addEventListener('click', () => { hide(levelsEl); show(menuEl); });
 pauseBtn.addEventListener('click', () => {
   state.phase = 'menu';
   state.drag = null;
-  hide(pauseBtn); show(menuEl);
+  hide(pauseBtn);
+  if (state.level !== null) openLevels();
+  else show(menuEl);
 });
 
 // Mapa de fundo no menu
@@ -1554,4 +1663,4 @@ setupMap();
 requestAnimationFrame(loop);
 
 // Ganchos para testes automatizados
-window.__fobwar = { state, newGame, planShot, fire, update, setupMap, WEAPONS, THEMES };
+window.__fobwar = { state, newGame, planShot, fire, update, setupMap, WEAPONS, THEMES, LEVELS, progress, openLevels };

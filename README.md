@@ -13,6 +13,19 @@ da montanha, das ilhas flutuantes e das barreiras de aço.
 - **Terreno:** a terra é destruída pelas explosões. O aço (cinza listrado) é indestrutível.
 - **Modos:** 1 jogador contra a CPU (Fácil, Normal, Difícil) ou 2 jogadores no mesmo celular.
 
+## Campanha
+
+10 fases contra a CPU, duas em cada mapa, na ordem Pradaria, Deserto, Neve, Cidade e Ilhas.
+A cada fase a CPU mira melhor e a base inimiga aguenta mais (de 80 a 160 de vida); algumas fases
+têm vento mais forte, e na batalha final a CPU tem munição extra. Vencer uma fase libera a próxima.
+
+Estrelas por fase:
+- ★ vencer
+- ★ terminar com mais de 50% da vida
+- ★ vencer em até N tiros (o número aparece no fim da fase)
+
+O progresso fica salvo no próprio aparelho.
+
 ## Armas
 
 Toque numa arma na barra de baixo para trocar (no computador, teclas 1 a 5). A munição é por partida.
