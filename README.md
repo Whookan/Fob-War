@@ -82,7 +82,9 @@ npm start        # abre em http://localhost:8080
 
 A pasta `desktop/` empacota o mesmo jogo como app de computador (Electron).
 
-Baixar pronto: a cada push, o GitHub Actions ("Desktop") gera:
+Baixar pronto: a página [Releases › Fob War - última versão](https://github.com/Whookan/Fob-War/releases/tag/ultima-versao)
+tem sempre os arquivos mais novos (computador e Android), com link direto e sem precisar de login.
+A cada push, o GitHub Actions gera:
 - **Windows**: `FobWar-1.0.0-win-x64.exe` (portátil, roda sem instalar) e `FobWar-Setup-1.0.0.exe` (instalador);
 - **Linux**: `FobWar-1.0.0-linux-x86_64.AppImage` (dê permissão de execução e abra);
 - **Mac**: `.dmg`. Sem assinatura da Apple: na primeira vez, clique com o botão direito no app e escolha Abrir.

@@ -6,6 +6,9 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     strategy:
@@ -14,16 +17,19 @@ jobs:
         include:
           - os: windows-latest
             script: dist:win
+            release: dist/*.exe
             artifact: fob-war-windows
             files: |
               desktop/dist/*.exe
           - os: ubuntu-latest
             script: dist:linux
+            release: dist/*.AppImage
             artifact: fob-war-linux
             files: |
               desktop/dist/*.AppImage
           - os: macos-latest
             script: dist:mac
+            release: dist/*.dmg
             artifact: fob-war-mac
             files: |
               desktop/dist/*.dmg
@@ -50,3 +56,22 @@ jobs:
           name: ${{ matrix.artifact }}
           path: ${{ matrix.files }}
           if-no-files-found: error
+
+      # Publica os arquivos numa release fixa ("ultima-versao"), que dá para
+      # baixar com um link direto, sem entrar no GitHub e também pelo celular.
+      - name: Publicar na release
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          R=${{ github.repository }}
+          for i in 1 2 3 4 5; do
+            gh release view ultima-versao -R "$R" >/dev/null 2>&1 && break
+            gh release create ultima-versao -R "$R" --target "${{ github.sha }}" \
+              --title "Fob War - última versão" \
+              --notes "Downloads do Fob War gerados automaticamente. Windows: FobWar-*-win-x64.exe (portátil, sem instalar) ou FobWar-Setup-*.exe (instalador). Linux: .AppImage. Mac: .dmg. Android: .apk." \
+              && break
+            sleep $((i * 5))
+          done
+          gh release upload ultima-versao ${{ matrix.release }} --clobber -R "$R"
