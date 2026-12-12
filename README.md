@@ -13,6 +13,33 @@ da montanha, das ilhas flutuantes e das barreiras de aço.
 - **Terreno:** a terra é destruída pelas explosões. O aço (cinza listrado) é indestrutível.
 - **Modos:** 1 jogador contra a CPU (Fácil, Normal, Difícil) ou 2 jogadores no mesmo celular.
 
+## Armas
+
+Toque numa arma na barra de baixo para trocar (no computador, teclas 1 a 5). A munição é por partida.
+
+| Arma          | Munição | O que faz                                              |
+| ------------- | ------- | ------------------------------------------------------ |
+| Granada       | ∞       | Tiro padrão                                            |
+| Pesada        | 1       | Cratera enorme e mais dano                             |
+| Fragmentação  | 2       | Divide em 5 bombinhas no ponto mais alto do voo        |
+| Teleguiado    | 1       | Depois de meio segundo vira um míssil que persegue a base inimiga (pode bater em obstáculos) |
+| Quicante      | 2       | Quica até 3 vezes no terreno antes de explodir         |
+
+## Mapas
+
+Escolha no menu (ou deixe em Aleatório). Cada mapa é gerado de novo a cada partida.
+
+| Mapa      | Obstáculos                                                              |
+| --------- | ----------------------------------------------------------------------- |
+| Pradaria  | Montanha de terra, ilhas flutuantes, pilar de aço                        |
+| Deserto   | Planalto de rocha, arco de pedra, pirâmide; vento mais forte             |
+| Neve      | Pico alto com espinhos de gelo, blocos de gelo flutuantes, neve caindo   |
+| Cidade    | Prédios de concreto, antena e passarela de aço                           |
+| Ilhas     | Mar entre as bases (tiro na água não explode), rochedo e ilhotas         |
+
+Materiais: terra/areia/neve é destruída fácil; rocha, gelo e concreto resistem (cratera menor);
+aço (cinza listrado) é indestrutível.
+
 ## Rodar no navegador
 
 ```bash
